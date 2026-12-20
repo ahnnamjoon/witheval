@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>OpenAI API 진단</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title">OpenAI API 진단</h1>
+    <p class="page-desc">
+        Judge·참조 유사도 LLM이 사용하는 <code>chat/completions</code> 경로로 실제 호출을 보내 통신 상태를 확인합니다.
+        API 키 전체는 표시하지 않습니다.
+    </p>
+
+    <h2 class="section-heading">현재 설정</h2>
+    <div class="table-wrap">
+        <table>
+            <tbody>
+            <tr><th>Base URL</th><td th:text="${props.openai.baseUrl}"></td></tr>
+            <tr><th>Judge 모델 (.env)</th><td><code th:text="${props.openai.model}"></code></td></tr>
+            <tr th:if="${apiModel != null and apiModel != props.openai.model}">
+                <th>Chat API 모델 ID</th>
+                <td><code th:text="${apiModel}"></code> — Cursor 표시명 등은 호출 시 자동 변환됩니다.</td>
+            </tr>
+            <tr><th>API 키</th><td th:text="${props.openai.configured ? apiKeyHint : '미설정'}"></td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <form class="toolbar witheval-guarded-form" style="margin-top:16px;"
+          th:action="@{/settings/openai/probe}" method="post"
+          data-confirm="OpenAI API 연결 진단을 실행할까요? (Judge·참조 유사도와 동일 경로로 호출합니다)">
+        <button class="btn btn-primary" type="submit">연결 진단 실행</button>
+        <a class="btn" th:href="@{/settings}">연결 설정</a>
+    </form>
+
+    <div th:if="${report != null}" style="margin-top:24px;">
+        <h2 class="section-heading">진단 결과</h2>
+        <p class="page-desc" style="margin-bottom:12px;">
+            <span th:text="${#temporals.format(report.checkedAt, 'yyyy-MM-dd HH:mm:ss')}"></span>
+            ·
+            <span class="badge ok" th:if="${report.overallOk}">정상</span>
+            <span class="badge fail" th:if="${!report.overallOk}">이상</span>
+        </p>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                <tr>
+                    <th>단계</th>
+                    <th>설명</th>
+                    <th>상태</th>
+                    <th>HTTP</th>
+                    <th>소요(ms)</th>
+                    <th>메시지</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="step : ${report.steps}">
+                    <td th:text="${step.name}"></td>
+                    <td th:text="${step.description}" style="color:var(--muted);font-size:12px;"></td>
+                    <td>
+                        <span class="badge ok" th:if="${step.ok}">OK</span>
+                        <span class="badge fail" th:if="${!step.ok}">FAIL</span>
+                    </td>
+                    <td th:text="${step.httpStatus != null} ? ${step.httpStatus} : '-'"></td>
+                    <td th:text="${step.durationMs != null} ? ${step.durationMs} : '-'"></td>
+                    <td style="white-space:pre-wrap;font-size:13px;" th:text="${step.message}"></td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="notice-card" th:if="${!report.overallOk}" style="margin-top:16px;">
+            <strong>자주 나는 원인</strong>
+            <p>
+                HTTP 404 · 모델 없음 — <code>gpt-5-luna</code> 는 API에서 <code>gpt-5.6-luna</code> 로 호출됩니다. 계정에 해당 모델이 없으면 Playground 모델 목록을 확인하세요.<br/>
+                HTTP 401 — API 키가 잘못되었거나 만료되었습니다.<br/>
+                연결 타임아웃 — 방화벽·프록시에서 <span th:text="${report.baseUrl}"></span> 접근을 허용해야 합니다.
+            </p>
+        </div>
+    </div>
+</section>
+</body>
+</html>

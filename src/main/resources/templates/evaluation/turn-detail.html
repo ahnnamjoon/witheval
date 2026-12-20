@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>Turn 상세</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title">질의응답 상세</h1>
+    <p class="page-desc">응답 <span th:text="${T(kr.visitkorea.witheval.web.LatencyDisplay).seconds(turn.latencyMs)}"></span> 초
+        <span th:if="${turn.collectionError}" class="pill-warn" th:text="${turn.collectionError}"></span>
+    </p>
+
+    <h2 style="font-size:14px;">질문</h2>
+    <div class="card mono" th:text="${turn.question}"></div>
+
+    <h2 style="font-size:14px;margin-top:16px;">메뉴·탭·카드 (참조)</h2>
+    <div class="card" th:if="${turn.testCase != null}" th:with="tc=${turn.testCase}">
+        <p class="mono" style="margin:0 0 8px 0;"
+           th:text="|${tc.datalabMenu ?: '-'} &gt; ${tc.datalabTab ?: '-'} &gt; ${tc.datalabCard ?: '-'}|"></p>
+        <p style="margin:0;font-size:12px;color:var(--text-muted, #666);"
+           th:if="${tc.expectedRegion != null or tc.expectedPeriod != null or tc.expectedMetric != null}">
+            기대값:
+            <span th:if="${tc.expectedRegion != null}" th:text="|지역 ${tc.expectedRegion}|"></span>
+            <span th:if="${tc.expectedPeriod != null}" th:text="| · 기간 ${tc.expectedPeriod}|"></span>
+            <span th:if="${tc.expectedMetric != null}" th:text="| · 지표 ${tc.expectedMetric}|"></span>
+        </p>
+    </div>
+    <div class="card mono empty" th:if="${turn.testCase == null}">연결된 테스트케이스가 없습니다.</div>
+
+    <h2 style="font-size:14px;margin-top:16px;">참조 답변</h2>
+    <div class="card mono"
+         th:if="${turn.testCase != null and turn.testCase.referenceAnswer != null}"
+         th:text="${turn.testCase.referenceAnswer}"></div>
+    <div class="card mono empty"
+         th:if="${turn.testCase == null or turn.testCase.referenceAnswer == null}">—</div>
+
+    <h2 style="font-size:14px;margin-top:16px;">답변</h2>
+    <div class="card mono" th:text="${turn.answer}"></div>
+
+    <div class="notice-card" style="margin-top:16px;" th:if="${referenceSimilarity != null}">
+        <strong>참조 답변 유사도 (LLM)</strong>
+        <p style="margin:8px 0 0 0;">
+            <span style="font-size:22px;font-weight:700;" th:text="|${referenceSimilarity.score}점|"></span>
+            <span class="badge ok" th:if="${referenceSimilarity.passed}" style="margin-left:8px;">PASS</span>
+            <span class="badge fail" th:if="${referenceSimilarity.passed != null && !referenceSimilarity.passed}" style="margin-left:8px;">FAIL</span>
+        </p>
+        <p class="mono" style="margin:10px 0 0 0;font-size:13px;white-space:pre-wrap;" th:text="${referenceSimilarity.rationale}"></p>
+    </div>
+
+    <h2 style="font-size:14px;margin-top:20px;">평가 점수</h2>
+    <div class="table-wrap">
+        <table>
+            <thead>
+            <tr>
+                <th>항목</th>
+                <th>점수</th>
+                <th>판정</th>
+                <th>근거</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="s : ${scores}">
+                <td th:text="${s.dimensionName}"></td>
+                <td th:text="${s.score}"></td>
+                <td>
+                    <span class="badge ok" th:if="${s.passed}">PASS</span>
+                    <span class="badge fail" th:if="${s.passed != null && !s.passed}">FAIL</span>
+                </td>
+                <td th:text="${#strings.abbreviate(s.rationale, 120)}"></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+</body>
+</html>

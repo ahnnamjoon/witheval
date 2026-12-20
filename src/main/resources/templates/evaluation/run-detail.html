@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title th:text="'Run #' + ${run.id}">Run</title>
+</head>
+<body>
+<section layout:fragment="content" class="page-viewport-fit">
+    <div class="page-viewport-fit__header">
+    <h1 class="page-title" th:text="${run.title}">Run</h1>
+    <p class="page-desc">
+        상태 <span class="badge" th:text="${run.status}"></span>
+        · 세트 <span th:text="${run.set != null ? run.set.name : '-'}"></span>
+        <span th:if="${runScoreSummary.overallScore != null}">
+            · 평균 평가점수 <strong th:text="${runScoreSummary.overallScore}"></strong>
+        </span>
+        <span th:if="${runScoreSummary.referenceSimilarity != null}">
+            · 평균 유사도 <strong th:text="${runScoreSummary.referenceSimilarity}"></strong>
+        </span>
+    </p>
+    </div>
+
+    <div class="table-wrap table-wrap--body-scroll">
+        <table>
+            <thead>
+            <tr>
+                <th>#</th>
+                <th>구분</th>
+                <th>질문</th>
+                <th>응답(초)</th>
+                <th>수집</th>
+                <th>평가점수</th>
+                <th>유사도</th>
+                <th></th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="item, stat : ${turnItems}">
+                <td th:text="${stat.count}"></td>
+                <td class="col-category"
+                    th:text="${T(kr.visitkorea.witheval.web.TestCaseCategoryLabels).labelForTurn(item.turn.testCase)}"></td>
+                <td th:text="${#strings.abbreviate(item.turn.question, 120)}"></td>
+                <td th:text="${T(kr.visitkorea.witheval.web.LatencyDisplay).seconds(item.turn.latencyMs)}"></td>
+                <td>
+                    <span class="badge fail" th:if="${item.turn.collectionError != null}">오류</span>
+                    <span class="badge ok" th:if="${item.turn.collectionError == null}">OK</span>
+                </td>
+                <td th:text="${item.scores.overallScore != null ? item.scores.overallScore : '-'}"></td>
+                <td>
+                    <span th:if="${item.scores.referenceSimilarity == null}">-</span>
+                    <span class="badge ok"
+                          th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                    <span class="badge fail"
+                          th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass != null and !item.scores.referenceSimilarityPass}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                    <span th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass == null}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                </td>
+                <td><a th:href="@{/evaluation/turns/{id}(id=${item.turn.id})}">상세</a></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+    <div class="toolbar page-viewport-fit__footer">
+        <a class="btn" th:href="@{/evaluation/runs/{id}/execute(id=${run.id})}"
+           th:if="${run.status.name() == 'RUNNING' or run.status.name() == 'COLLECTING' or run.status.name() == 'JUDGING'}">이어서 실행</a>
+        <a class="btn" th:href="@{/evaluation/runs(list=true)}">목록</a>
+        <form th:action="@{|/evaluation/runs/${run.id}/delete|}" method="post"
+              class="inline-form witheval-guarded-form"
+              th:data-confirm="|Run #${run.id} 평가 이력을 삭제할까요?\n\n질의응답·점수도 함께 삭제됩니다. 되돌릴 수 없습니다.|">
+            <button class="btn btn-danger" type="submit">이력 삭제</button>
+        </form>
+    </div>
+</section>
+</body>
+</html>

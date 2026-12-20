@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>홈</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title">WithEVAL</h1>
+    <p class="page-desc">한국관광데이터랩 「AI 검색」 챗봇의 질의·응답을 자동 수집하고, 응답 속도·적정성·개인정보·가드레일 등을 LLM Judge로 평가합니다.</p>
+
+    <div class="cards">
+        <div class="card">
+            <div class="value" th:text="${caseCount}">0</div>
+            <div class="label">테스트케이스</div>
+        </div>
+        <div class="card">
+            <div class="value" th:text="${setCount}">0</div>
+            <div class="label">질문 세트</div>
+        </div>
+        <div class="card">
+            <div class="value" th:text="${runCount}">0</div>
+            <div class="label">평가 실행</div>
+        </div>
+    </div>
+
+    <p class="pill-warn" th:if="${!datalabConfigured}">DATALAB_USERNAME / DATALAB_PASSWORD 가 없으면 Playwright 대신 MOCK 응답으로 평가합니다.</p>
+    <p class="pill-warn" th:if="${!openAiConfigured}">OPENAI_API_KEY 가 없으면 Judge는 규칙 기반 폴백으로 동작합니다.</p>
+
+    <div class="toolbar">
+        <a class="btn btn-primary witheval-guarded-link" th:href="@{/evaluation/runs}">평가 실행하기</a>
+        <a class="btn" th:href="@{/test-cases}">테스트케이스 관리</a>
+    </div>
+
+    <h2 style="font-size:16px;margin:24px 0 8px;">최근 평가</h2>
+    <div class="table-wrap">
+        <table th:if="${!recentRuns.isEmpty()}">
+            <thead>
+            <tr>
+                <th>ID</th>
+                <th>제목</th>
+                <th>상태</th>
+                <th>시작</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="run : ${recentRuns}">
+                <td><a th:href="@{/evaluation/runs/{id}(id=${run.id})}" th:text="${run.id}"></a></td>
+                <td th:text="${run.title}"></td>
+                <td><span class="badge" th:text="${run.status}"></span></td>
+                <td th:text="${#temporals.format(run.startedAt, 'yyyy-MM-dd HH:mm')}"></td>
+            </tr>
+            </tbody>
+        </table>
+        <div class="empty" th:if="${recentRuns.isEmpty()}">아직 평가 이력이 없습니다.</div>
+    </div>
+</section>
+</body>
+</html>

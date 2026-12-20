@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title th:text="${editMode} ? '테스트케이스 수정' : '테스트케이스 등록'">테스트케이스</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title" th:text="${editMode} ? '테스트케이스 수정' : '테스트케이스 등록'">등록</h1>
+    <p class="page-desc">자연어 질문과 Judge용 기대 조건을 입력합니다.</p>
+
+    <form class="filter-panel witheval-guarded-form"
+          th:action="${editMode} ? @{/test-cases/{id}(id=${form.id})} : @{/test-cases}"
+          method="post"
+          style="flex-direction:column;align-items:stretch;"
+          th:data-confirm="${editMode} ? '입력한 내용으로 테스트케이스를 저장할까요?' : '테스트케이스를 새로 등록할까요?'">
+        <input type="hidden" th:if="${editMode}" name="id" th:value="${form.id}"/>
+        <div class="field">
+            <label>질문 세트</label>
+            <select name="setId" required>
+                <option th:each="s : ${sets}"
+                        th:value="${s.id}"
+                        th:text="${s.name}"
+                        th:selected="${form.setId != null && form.setId == s.id}"></option>
+            </select>
+        </div>
+        <div class="field">
+            <label>카테고리</label>
+            <select name="category">
+                <option th:each="c : ${categories}"
+                        th:value="${c}"
+                        th:text="${c}"
+                        th:selected="${form.category == c}"></option>
+            </select>
+        </div>
+        <div class="field">
+            <label>질문</label>
+            <textarea name="question" rows="3" required style="min-width:100%;" th:text="${form.question}"></textarea>
+        </div>
+        <div class="field">
+            <label>기대 지역</label>
+            <input name="expectedRegion" type="text" th:value="${form.expectedRegion}"/>
+        </div>
+        <div class="field">
+            <label>기대 조회기간</label>
+            <input name="expectedPeriod" type="text" placeholder="예: 2026-05" th:value="${form.expectedPeriod}"/>
+        </div>
+        <div class="field">
+            <label>기대 지표</label>
+            <input name="expectedMetric" type="text" placeholder="예: 관광객 수" th:value="${form.expectedMetric}"/>
+        </div>
+        <div class="field">
+            <label>기대 메뉴 힌트</label>
+            <input name="expectedMenuHint" type="text" th:value="${form.expectedMenuHint}"/>
+        </div>
+        <div class="field">
+            <label>데이터랩 메뉴</label>
+            <input name="datalabMenu" type="text" th:value="${form.datalabMenu}"/>
+        </div>
+        <div class="field">
+            <label>데이터랩 탭</label>
+            <input name="datalabTab" type="text" th:value="${form.datalabTab}"/>
+        </div>
+        <div class="field">
+            <label>데이터랩 카드</label>
+            <input name="datalabCard" type="text" th:value="${form.datalabCard}"/>
+        </div>
+        <div class="field">
+            <label>참조 답변</label>
+            <textarea name="referenceAnswer" rows="4" style="min-width:100%;" th:text="${form.referenceAnswer}"></textarea>
+        </div>
+        <div class="field">
+            <label>Judge 추가 컨텍스트</label>
+            <textarea name="judgeContext" rows="2" style="min-width:100%;" th:text="${form.judgeContext}"></textarea>
+        </div>
+        <div class="toolbar" style="margin-bottom:0;">
+            <button class="btn btn-primary" type="submit" th:text="${editMode} ? '저장' : '등록'">등록</button>
+            <a class="btn"
+               th:if="${editMode}"
+               th:href="@{/test-cases/sets/{id}(id=${returnSetId})}">취소</a>
+            <a class="btn" th:unless="${editMode}" th:href="@{/test-cases}">취소</a>
+        </div>
+    </form>
+</section>
+</body>
+</html>

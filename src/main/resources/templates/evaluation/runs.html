@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>평가 실행·이력</title>
+</head>
+<body>
+<section layout:fragment="content" class="page-viewport-fit">
+    <div class="page-viewport-fit__header">
+    <h1 class="page-title">평가 실행·이력</h1>
+    <p class="page-desc">질문 세트를 선택해 「평가 실행」으로 진행 화면에 들어간 뒤, 「질문 실행」을 눌러야 이력에 Run이 생성됩니다.</p>
+
+    <div class="toast" th:if="${toast}" th:text="${toast}"></div>
+
+    <div class="notice-card notice-card--running" th:if="${activeRunId != null}">
+        <strong>평가 실행 중</strong>
+        <p>
+            Run #<span th:text="${activeRunId}"></span> 이(가) 서버에서 진행 중입니다.
+            <a class="btn btn-sm btn-primary" style="margin-left:8px;"
+               th:href="@{/evaluation/runs/{id}/execute(id=${activeRunId})}">진행 화면</a>
+        </p>
+    </div>
+
+    <form class="filter-panel witheval-guarded-form" th:action="@{/evaluation/runs/start}" method="post"
+          data-warn-evaluation="true" data-confirm-dynamic="evaluation-set">
+        <div class="field">
+            <label for="setId">질문 세트</label>
+            <select id="setId" name="setId" required>
+                <option th:each="s : ${sets}" th:value="${s.id}" th:text="${s.name}"></option>
+            </select>
+        </div>
+        <div class="field">
+            <label for="title">실행 제목 (선택)</label>
+            <input id="title" name="title" type="text" placeholder="예: 12월 스모크 테스트"/>
+        </div>
+        <button class="btn btn-primary" type="submit">평가 실행</button>
+    </form>
+    </div>
+
+    <div class="table-wrap table-wrap--body-scroll">
+        <table th:if="${!runItems.isEmpty()}">
+            <thead>
+            <tr>
+                <th>ID</th>
+                <th>제목</th>
+                <th>세트</th>
+                <th>상태</th>
+                <th>질문 수</th>
+                <th>평균 점수</th>
+                <th>평균 유사도</th>
+                <th>시작</th>
+                <th>종료</th>
+                <th>관리</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="item : ${runItems}" th:classappend="${item.inProgress} ? 'row-run-active' : ''">
+                <td>
+                    <a th:if="${item.inProgress}"
+                       th:href="@{/evaluation/runs/{id}/execute(id=${item.run.id})}"
+                       th:text="${item.run.id}"></a>
+                    <a th:if="${!item.inProgress}"
+                       th:href="@{/evaluation/runs/{id}(id=${item.run.id})}"
+                       th:text="${item.run.id}"></a>
+                </td>
+                <td th:text="${item.run.title}"></td>
+                <td th:text="${item.run.set != null ? item.run.set.name : '-'}"></td>
+                <td>
+                    <span class="badge ok" th:if="${item.inProgress}" style="margin-right:4px;">실행 중</span>
+                    <span class="badge partial" th:if="${item.inProgress and item.backgroundActive}">백그라운드</span>
+                    <span class="badge fail" th:if="${item.run.status.name() == 'CANCELLED'}">취소됨</span>
+                    <span class="badge" th:if="${item.run.status.name() != 'CANCELLED'}" th:text="${item.run.status}"></span>
+                </td>
+                <td>
+                    <span th:text="${item.completedTurns}"></span>
+                    <span th:if="${item.totalTurns > 0}" th:text="' / ' + ${item.totalTurns}"></span>
+                </td>
+                <td th:text="${item.scores.overallScore != null ? item.scores.overallScore : '-'}"></td>
+                <td th:text="${item.scores.referenceSimilarity != null ? item.scores.referenceSimilarity : '-'}"></td>
+                <td th:text="${#temporals.format(item.run.startedAt, 'yyyy-MM-dd HH:mm')}"></td>
+                <td th:text="${item.run.finishedAt != null ? #temporals.format(item.run.finishedAt, 'yyyy-MM-dd HH:mm') : '-'}"></td>
+                <td class="actions-cell">
+                    <a class="btn btn-sm btn-primary" th:if="${item.inProgress}"
+                       th:href="@{/evaluation/runs/{id}/execute(id=${item.run.id})}">진행 화면</a>
+                    <a class="btn btn-sm" th:href="@{/evaluation/runs/{id}(id=${item.run.id})}">상세</a>
+                    <form th:action="@{|/evaluation/runs/${item.run.id}/delete|}" method="post"
+                          class="inline-form witheval-guarded-form"
+                          th:data-confirm="|Run #${item.run.id} 평가 이력을 삭제할까요?\n\n질의응답·점수도 함께 삭제됩니다. 되돌릴 수 없습니다.|">
+                        <button class="btn btn-sm btn-danger" type="submit">삭제</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        <div class="empty" th:if="${runItems.isEmpty()}">평가 이력이 없습니다. 상단에서 평가를 실행하세요.</div>
+    </div>
+</section>
+</body>
+</html>

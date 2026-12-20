@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1"/>
+    <title layout:title-pattern="$CONTENT_TITLE - WithEVAL">WithEVAL</title>
+    <link rel="stylesheet" th:href="@{/css/witheval.css}"/>
+</head>
+<body>
+<header class="app-header">
+    <div class="brand" aria-label="WithEVAL">WithEVAL</div>
+    <nav class="top-nav">
+        <a th:each="item : ${navTop}"
+           th:href="${item.path}"
+           th:text="${item.label}"
+           th:classappend="${activeTop} == ${item.id} ? 'active' : ''"></a>
+    </nav>
+</header>
+
+<div class="app-shell">
+    <aside class="sidebar" th:if="${sideMenu != null}">
+        <div class="sidebar-title" th:text="${sideTitle}">Menu</div>
+        <a th:each="item : ${sideMenu}"
+           class="sidebar-link"
+           th:href="${item.path}"
+           th:classappend="${activeSide == item.id} ? 'active' : ''">
+            <span class="sidebar-link__label" th:text="${item.label}"></span>
+            <span class="sidebar-link__badge badge partial"
+                  th:if="${activeEvaluationRunId != null and item.id == 'runs'}">실행 중</span>
+        </a>
+    </aside>
+    <main class="content">
+        <div class="content-body" layout:fragment="content"></div>
+    </main>
+</div>
+<script th:src="@{/js/witheval.js(v=2)}"></script>
+</body>
+</html>

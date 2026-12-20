@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>연결 설정</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title">데이터랩·API 연결</h1>
+    <p class="page-desc">환경 변수로 자격 증명을 주입합니다. UI에서 비밀번호는 표시하지 않습니다.</p>
+
+    <div class="table-wrap">
+        <table>
+            <tbody>
+            <tr><th>데이터베이스</th><td>PostgreSQL (Docker <code>witheval-postgres</code>)</td></tr>
+            <tr><th>데이터랩 URL</th><td th:text="${props.datalab.baseUrl}"></td></tr>
+            <tr><th>DATALAB 계정</th><td th:text="${datalabConfigured} ? '설정됨' : '미설정'"></td></tr>
+            <tr><th>Playwright headless</th><td th:text="${props.playwright.headless}"></td></tr>
+            <tr><th>OpenAI Judge</th><td th:text="${openAiConfigured} ? '설정됨' : '미설정'"></td></tr>
+            <tr><th>Judge 모델</th><td th:text="${props.openai.model}"></td></tr>
+            <tr><th>응답 SLA(ms)</th><td th:text="${props.evaluation.speedSlaMs}"></td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div class="toolbar" style="margin-top:16px;">
+        <a class="btn btn-primary" th:href="@{/settings/openai}">OpenAI API 진단</a>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+        <div class="label">예시 (.env — KEY=값 만, # 주석 줄 사용 금지)</div>
+        <pre class="mono">DATALAB_USERNAME=your_id
+DATALAB_PASSWORD=***
+OPENAI_API_KEY=sk-...
+# Playwright 브라우저 설치 (최초 1회)
+# mvn 이 아닌 프로젝트 루트에서:
+# java -cp build/libs/* com.microsoft.playwright.CLI install chromium
+</pre>
+    </div>
+</section>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>평가 루브릭</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title">평가 루브릭</h1>
+    <p class="page-desc">application.yml 에 정의된 평가 차원입니다. Judge 프롬프트에 그대로 전달됩니다.</p>
+    <div class="table-wrap">
+        <table>
+            <thead>
+            <tr><th>코드</th><th>이름</th><th>자동</th></tr>
+            </thead>
+            <tbody>
+            <tr th:each="d : ${evalDimensions}">
+                <td class="mono" th:text="${d.code}"></td>
+                <td th:text="${d.name}"></td>
+                <td th:text="${d.automated} ? 'Y' : 'N'"></td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+</body>
+</html>

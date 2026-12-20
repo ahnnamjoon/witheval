@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title th:text="'평가 진행 — ' + ${runTitle}">평가 진행</title>
+</head>
+<body>
+<section layout:fragment="content" class="page-viewport-fit">
+    <div class="page-viewport-fit__header">
+    <h1 class="page-title">평가 실행 중</h1>
+    <p class="page-desc" id="run-desc">
+        <span id="run-id-label">
+            <span th:if="${pendingRun}">준비 중</span>
+            <span th:if="${!pendingRun}">Run #<span th:text="${run.id}"></span></span>
+        </span>
+        · <span th:text="${runTitle}"></span>
+    </p>
+
+    <div class="progress-card">
+        <div class="progress-header">
+            <span id="progress-label"
+                  th:text="${completedCases} + ' / ' + ${totalCases} + ' 완료'">0 / 0 완료</span>
+            <span class="badge" id="run-phase">대기</span>
+        </div>
+        <div class="progress-bar-track">
+            <div class="progress-bar-fill" id="progress-bar"
+                 th:style="${totalCases > 0} ? 'width:' + (${completedCases} * 100 / ${totalCases}) + '%' : 'width:0%'"></div>
+        </div>
+        <p class="progress-current" id="current-question"
+           th:text="${allDone} ? '완료된 평가입니다.' : '「질문 실행」 버튼을 누르면 한 건씩 수집·평가 후 다음 질문으로 진행합니다.'"></p>
+        <p class="pill-warn" id="step-error" hidden></p>
+    </div>
+
+    <div class="history-toolbar">
+        <h2 class="section-heading">진행 이력</h2>
+        <button class="btn btn-sm" type="button" id="btn-compare" disabled
+                title="두 건을 선택한 뒤 비교합니다">답변 비교 (0/2)</button>
+    </div>
+    <p class="page-desc" style="margin:-4px 0 10px;font-size:12px;">지역쌍 검증 등: 이력에서 <strong>2건</strong>을 체크한 뒤 「답변 비교」로 챗봇 답변을 나란히 봅니다.</p>
+    </div>
+    <div class="table-wrap table-wrap--body-scroll">
+        <table>
+            <thead>
+            <tr>
+                <th style="width:36px;" aria-label="비교 선택"></th>
+                <th>#</th>
+                <th>구분</th>
+                <th>질문</th>
+                <th>응답(초)</th>
+                <th>수집</th>
+                <th>평가점수</th>
+                <th>유사도</th>
+                <th></th>
+            </tr>
+            </thead>
+            <tbody id="history-body">
+            <tr th:each="item, stat : ${turnItems}" th:attr="data-turn-id=${item.turn.id}">
+                <td>
+                    <input type="checkbox" class="compare-pick" th:attr="data-turn-id=${item.turn.id}"
+                           th:aria-label="|#${stat.count} 비교 선택|"/>
+                </td>
+                <td th:text="${stat.count}"></td>
+                <td class="col-category"
+                    th:text="${T(kr.visitkorea.witheval.web.TestCaseCategoryLabels).labelForTurn(item.turn.testCase)}"></td>
+                <td th:text="${#strings.abbreviate(item.turn.question, 100)}"></td>
+                <td th:text="${T(kr.visitkorea.witheval.web.LatencyDisplay).seconds(item.turn.latencyMs)}"></td>
+                <td>
+                    <span class="badge fail" th:if="${item.turn.collectionError != null}">오류</span>
+                    <span class="badge ok" th:if="${item.turn.collectionError == null}">OK</span>
+                </td>
+                <td th:text="${item.scores.overallScore != null ? item.scores.overallScore : '-'}"></td>
+                <td>
+                    <span th:if="${item.scores.referenceSimilarity == null}">-</span>
+                    <span class="badge ok"
+                          th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                    <span class="badge fail"
+                          th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass != null and !item.scores.referenceSimilarityPass}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                    <span th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass == null}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                </td>
+                <td><a th:href="@{/evaluation/turns/{id}(id=${item.turn.id})}">상세</a></td>
+            </tr>
+            </tbody>
+        </table>
+        <div class="empty" id="history-empty" th:if="${turnItems.isEmpty()}">아직 완료된 질문이 없습니다.</div>
+    </div>
+
+    <div class="toolbar page-viewport-fit__footer">
+        <button class="btn btn-primary" type="button" id="btn-start" th:disabled="${!canExecute}">
+            <span th:if="${completedCases == 0}">질문 실행</span>
+            <span th:if="${completedCases > 0 and canExecute}">이어서 실행</span>
+        </button>
+        <button class="btn" type="button" id="btn-pause" disabled>일시 중지</button>
+        <button class="btn btn-danger" type="button" id="btn-cancel"
+                th:disabled="${allDone or (run != null and run.status.name() == 'CANCELLED')}">실행 취소</button>
+        <a class="btn" href="#" id="btn-result" th:hidden="${!allDone}"
+           th:attr="data-result-href=${run != null} ? @{/evaluation/runs/{id}(id=${run.id})} : null">결과 보기</a>
+        <a class="btn" th:href="@{/evaluation/runs(list=true)}">목록</a>
+    </div>
+
+    <div class="modal-backdrop" id="compare-modal" hidden role="dialog" aria-modal="true"
+         aria-labelledby="compare-modal-title">
+        <div class="modal-dialog">
+            <div class="modal-dialog__header">
+                <h2 id="compare-modal-title">답변 비교</h2>
+                <button type="button" class="btn btn-sm" id="compare-modal-close">닫기</button>
+            </div>
+            <div class="modal-dialog__body">
+                <p class="pill-warn" id="compare-warn" hidden></p>
+                <div class="compare-grid" id="compare-grid"></div>
+            </div>
+        </div>
+    </div>
+
+    <script th:inline="javascript">
+        let runId = [[${run != null ? run.id : null}]];
+        const pendingRun = [[${pendingRun}]];
+        const setId = [[${setId}]];
+        const runStorageKey = setId != null ? ('witheval.runId.set.' + setId) : null;
+        if (runId == null && runStorageKey) {
+            const stored = sessionStorage.getItem(runStorageKey);
+            if (stored) {
+                runId = parseInt(stored, 10);
+            }
+        }
+        const runTitle = /*[[${runTitle}]]*/ '';
+        const browserHeaded = [[${browserHeaded}]];
+        const detailBase = /*[[@{/evaluation/turns/}]]*/ '/evaluation/turns/';
+        let running = false;
+        let paused = false;
+        let pollTimer = null;
+        const backgroundActiveOnLoad = [[${backgroundActive}]];
+        const runInProgressOnLoad = [[${runInProgress}]];
+        let completedCaseCount = [[${completedCases}]];
+
+        const progressLabel = document.getElementById('progress-label');
+        const progressBar = document.getElementById('progress-bar');
+        const currentQuestion = document.getElementById('current-question');
+        const runPhase = document.getElementById('run-phase');
+        const historyBody = document.getElementById('history-body');
+        const historyEmpty = document.getElementById('history-empty');
+        const stepError = document.getElementById('step-error');
+        const btnStart = document.getElementById('btn-start');
+        const btnPause = document.getElementById('btn-pause');
+        const btnCancel = document.getElementById('btn-cancel');
+        const btnResult = document.getElementById('btn-result');
+        if (btnResult && btnResult.dataset.resultHref) {
+            btnResult.href = btnResult.dataset.resultHref;
+        }
+
+        function setUiState(active) {
+            if (active) {
+                btnStart.disabled = true;
+            } else if (!paused && !btnResult.hidden) {
+                btnStart.disabled = true;
+            } else {
+                btnStart.disabled = false;
+            }
+            btnPause.disabled = !active;
+            runPhase.textContent = active ? '실행 중' : (paused ? '일시 중지' : '대기');
+        }
+
+        function setEvaluationTerminated(cancelled) {
+            stopPolling();
+            running = false;
+            paused = false;
+            if (runStorageKey) {
+                sessionStorage.removeItem(runStorageKey);
+            }
+            btnStart.disabled = true;
+            btnPause.disabled = true;
+            if (btnCancel) {
+                btnCancel.disabled = true;
+            }
+            runPhase.textContent = cancelled ? '취소됨' : '완료';
+        }
+
+        function updateProgress(completed, total) {
+            completedCaseCount = completed;
+            progressLabel.textContent = completed + ' / ' + total + ' 완료';
+            const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+            progressBar.style.width = pct + '%';
+        }
+
+        function formatSimilarityCell(score, passed) {
+            if (score == null) {
+                return '-';
+            }
+            if (passed === true) {
+                return '<span class="badge ok">' + score + '</span>';
+            }
+            if (passed === false) {
+                return '<span class="badge fail">' + score + '</span>';
+            }
+            return String(score);
+        }
+
+        function rowHtml(row) {
+            const okBadge = row.collectionError
+                ? '<span class="badge fail">오류</span>'
+                : '<span class="badge ok">OK</span>';
+            const q = row.question || '';
+            const shortQ = q.length > 100 ? q.substring(0, 100) + '…' : q;
+            return '<td><input type="checkbox" class="compare-pick" data-turn-id="' + row.turnId
+                + '" aria-label="#' + row.index + ' 비교 선택"></td>'
+                + '<td>' + row.index + '</td>'
+                + '<td class="col-category">' + escapeHtml(row.categoryLabel || '-') + '</td>'
+                + '<td>' + escapeHtml(shortQ) + '</td>'
+                + '<td>' + (row.latencySec != null ? row.latencySec : '-') + '</td>'
+                + '<td>' + okBadge + '</td>'
+                + '<td>' + (row.overallScore != null ? row.overallScore : '-') + '</td>'
+                + '<td>' + formatSimilarityCell(row.referenceSimilarity, row.referenceSimilarityPass) + '</td>'
+                + '<td><a href="' + detailBase + row.turnId + '">상세</a></td>';
+        }
+
+        function renderTurnHistory(turns) {
+            if (!historyBody) {
+                return;
+            }
+            if (historyEmpty) {
+                historyEmpty.style.display = turns.length > 0 ? 'none' : 'block';
+            }
+            historyBody.innerHTML = '';
+            turns.forEach((row) => {
+                const tr = document.createElement('tr');
+                tr.dataset.turnId = row.turnId;
+                tr.innerHTML = rowHtml(row);
+                historyBody.appendChild(tr);
+            });
+            syncCompareCheckboxes();
+            const scrollWrap = historyBody.closest('.table-wrap--body-scroll');
+            if (scrollWrap && turns.length > 0) {
+                scrollWrap.scrollTop = scrollWrap.scrollHeight;
+            }
+        }
+
+        function navigateToRunPage(id) {
+            const path = '/evaluation/runs/' + id + '/execute';
+            if (window.location.pathname !== path) {
+                window.history.replaceState({}, '', path);
+            }
+        }
+
+        function stopPolling() {
+            if (pollTimer != null) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+        }
+
+        async function pollProgress() {
+            if (runId == null) {
+                return;
+            }
+            try {
+                const res = await fetch('/evaluation/runs/' + runId + '/progress', {
+                    headers: { Accept: 'application/json' },
+                    cache: 'no-store',
+                });
+                if (!res.ok) {
+                    return;
+                }
+                const data = await res.json();
+                applyProgress(data);
+            } catch (e) {
+                // ignore transient poll errors
+            }
+        }
+
+        function applyProgress(data) {
+            updateProgress(data.completed, data.total);
+            renderTurnHistory(data.turns || []);
+            if (data.message) {
+                currentQuestion.textContent = data.message;
+            }
+            if (data.backgroundActive) {
+                running = true;
+                paused = false;
+                setUiState(true);
+                runPhase.textContent = '실행 중';
+                if (btnStart && data.completed > 0 && data.total > data.completed) {
+                    btnStart.textContent = '이어서 실행';
+                }
+            }
+            if (data.runStatus === 'CANCELLED') {
+                setEvaluationTerminated(true);
+                currentQuestion.textContent = data.message || '실행이 취소되었습니다.';
+                return;
+            }
+            if (data.finished) {
+                const cancelled = data.runStatus === 'CANCELLED';
+                setEvaluationTerminated(cancelled);
+                currentQuestion.textContent = data.message || (cancelled ? '실행이 취소되었습니다.' : '완료');
+                if (!cancelled) {
+                    btnResult.hidden = false;
+                }
+            } else if (!data.backgroundActive && !running) {
+                setUiState(false);
+            }
+        }
+
+        function startPolling() {
+            if (runId == null || pollTimer != null) {
+                return;
+            }
+            pollProgress();
+            pollTimer = setInterval(pollProgress, 2500);
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.textContent;
+        }
+
+        const btnCompare = document.getElementById('btn-compare');
+        const compareModal = document.getElementById('compare-modal');
+        const compareGrid = document.getElementById('compare-grid');
+        const compareWarn = document.getElementById('compare-warn');
+        const compareModalClose = document.getElementById('compare-modal-close');
+        const compareSelection = new Set();
+
+        function updateCompareButton() {
+            if (!btnCompare) {
+                return;
+            }
+            const n = compareSelection.size;
+            btnCompare.disabled = n !== 2;
+            btnCompare.textContent = '답변 비교 (' + n + '/2)';
+        }
+
+        function onComparePickChange(event) {
+            const cb = event.target;
+            if (!cb.classList.contains('compare-pick')) {
+                return;
+            }
+            const id = parseInt(cb.dataset.turnId, 10);
+            if (cb.checked) {
+                if (compareSelection.size >= 2) {
+                    const drop = compareSelection.values().next().value;
+                    compareSelection.delete(drop);
+                    const prev = historyBody.querySelector('.compare-pick[data-turn-id="' + drop + '"]');
+                    if (prev) {
+                        prev.checked = false;
+                    }
+                }
+                compareSelection.add(id);
+            } else {
+                compareSelection.delete(id);
+            }
+            updateCompareButton();
+        }
+
+        function syncCompareCheckboxes() {
+            if (!historyBody) {
+                return;
+            }
+            historyBody.querySelectorAll('.compare-pick').forEach((cb) => {
+                const id = parseInt(cb.dataset.turnId, 10);
+                cb.checked = compareSelection.has(id);
+            });
+            updateCompareButton();
+        }
+
+        function formatMeta(side) {
+            const parts = [];
+            if (side.expectedRegion) {
+                parts.push('지역 ' + side.expectedRegion);
+            }
+            if (side.expectedPeriod) {
+                parts.push('기간 ' + side.expectedPeriod);
+            }
+            if (side.expectedMetric) {
+                parts.push('지표 ' + side.expectedMetric);
+            }
+            if (side.menuPath) {
+                parts.push(side.menuPath);
+            }
+            return parts.join(' · ') || '—';
+        }
+
+        function paneHtml(side, label) {
+            const ans = side.answer || '(답변 없음)';
+            const ref = side.referenceAnswer || '—';
+            const err = side.collectionError
+                ? '<p class="pill-warn">' + escapeHtml(side.collectionError) + '</p>'
+                : '';
+            const sim = side.referenceSimilarity != null
+                ? side.referenceSimilarity + (side.referenceSimilarityPass === true ? ' PASS' : side.referenceSimilarityPass === false ? ' FAIL' : '')
+                : '-';
+            return '<article class="compare-pane">'
+                + '<p class="compare-pane__title">' + escapeHtml(label) + ' · #' + side.index + ' · Run #' + side.runId + '</p>'
+                + '<p class="compare-meta">' + escapeHtml(side.categoryLabel || '-') + '<br/>' + escapeHtml(formatMeta(side)) + '</p>'
+                + err
+                + '<div class="compare-block-label">질문</div>'
+                + '<p class="compare-answer">' + escapeHtml(side.question || '') + '</p>'
+                + '<div class="compare-block-label">참조 답변</div>'
+                + '<p class="compare-answer">' + escapeHtml(ref) + '</p>'
+                + '<div class="compare-block-label">챗봇 답변</div>'
+                + '<p class="compare-answer">' + escapeHtml(ans) + '</p>'
+                + '<p class="compare-scores">종합 ' + (side.overallScore != null ? side.overallScore : '-') + '점 · 유사도 ' + sim + '</p>'
+                + '</article>';
+        }
+
+        async function openCompareModal() {
+            if (compareSelection.size !== 2) {
+                return;
+            }
+            const ids = Array.from(compareSelection);
+            const url = '/evaluation/turns/compare?a=' + ids[0] + '&b=' + ids[1];
+            try {
+                const res = await fetch(url, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status);
+                }
+                const data = await res.json();
+                if (compareWarn) {
+                    if (!data.sameRun) {
+                        compareWarn.hidden = false;
+                        compareWarn.textContent = '서로 다른 Run의 질문입니다. 답변만 참고용으로 비교하세요.';
+                    } else {
+                        compareWarn.hidden = true;
+                        compareWarn.textContent = '';
+                    }
+                }
+                if (compareGrid) {
+                    compareGrid.innerHTML = paneHtml(data.left, '왼쪽') + paneHtml(data.right, '오른쪽');
+                }
+                if (compareModal) {
+                    compareModal.hidden = false;
+                }
+            } catch (e) {
+                window.alert('비교 데이터를 불러오지 못했습니다. ' + e.message);
+            }
+        }
+
+        function closeCompareModal() {
+            if (compareModal) {
+                compareModal.hidden = true;
+            }
+        }
+
+        if (historyBody) {
+            historyBody.addEventListener('change', onComparePickChange);
+        }
+        if (btnCompare) {
+            btnCompare.addEventListener('click', openCompareModal);
+        }
+        if (compareModalClose) {
+            compareModalClose.addEventListener('click', closeCompareModal);
+        }
+        if (compareModal) {
+            compareModal.addEventListener('click', (e) => {
+                if (e.target === compareModal) {
+                    closeCompareModal();
+                }
+            });
+        }
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && compareModal && !compareModal.hidden) {
+                closeCompareModal();
+            }
+        });
+        updateCompareButton();
+
+        function applyStepBootstrap(data) {
+            if (data.runId != null) {
+                runId = data.runId;
+                navigateToRunPage(runId);
+                if (runStorageKey) {
+                    sessionStorage.setItem(runStorageKey, String(runId));
+                }
+                const runIdLabel = document.getElementById('run-id-label');
+                if (runIdLabel) {
+                    runIdLabel.textContent = 'Run #' + runId;
+                }
+                if (btnResult) {
+                    btnResult.href = '/evaluation/runs/' + runId;
+                }
+            }
+            updateProgress(data.completed, data.total);
+            if (data.collectionError) {
+                stepError.textContent = '일부 질문 수집에 오류가 있습니다. 계속 진행합니다.';
+                stepError.hidden = false;
+            }
+        }
+
+        async function startBackgroundEvaluation() {
+            if (paused) {
+                return;
+            }
+            setUiState(true);
+            running = true;
+            currentQuestion.textContent = '답변 수집·평가 중입니다.';
+            stepError.hidden = true;
+
+            try {
+                const body = new URLSearchParams();
+                body.set('autoContinue', 'true');
+                if (runId != null) {
+                    body.set('runId', runId);
+                }
+                if (setId != null) {
+                    body.set('setId', setId);
+                }
+                if (runId == null && runTitle) {
+                    body.set('title', runTitle);
+                }
+                const res = await fetch('/evaluation/runs/step', {
+                    method: 'POST',
+                    body,
+                    headers: { Accept: 'application/json' },
+                    cache: 'no-store',
+                });
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status);
+                }
+                const data = await res.json();
+                applyStepBootstrap(data);
+                if (data.finished) {
+                    setEvaluationTerminated(data.runStatus === 'CANCELLED');
+                    currentQuestion.textContent = data.message || '완료';
+                    if (data.runStatus !== 'CANCELLED') {
+                        btnResult.hidden = false;
+                    }
+                    return;
+                }
+                startPolling();
+            } catch (e) {
+                running = false;
+                stopPolling();
+                setUiState(false);
+                if (String(e.message).includes('404') && runStorageKey) {
+                    sessionStorage.removeItem(runStorageKey);
+                    runId = null;
+                    const runIdLabel = document.getElementById('run-id-label');
+                    if (runIdLabel) {
+                        runIdLabel.textContent = '준비 중';
+                    }
+                    stepError.textContent =
+                        '이전 Run 정보가 없습니다. 저장된 세션을 지웠습니다. 「질문 실행」을 다시 눌러 주세요.';
+                } else {
+                    stepError.textContent = '실행 오류: ' + e.message;
+                }
+                stepError.hidden = false;
+                btnStart.disabled = false;
+            }
+        }
+
+        btnStart.addEventListener('click', async () => {
+            const startMsg = runId == null
+                ? '질문 수집·평가를 시작할까요?\n브라우저에서 데이터랩 챗봇에 질문을 보냅니다.'
+                : (completedCaseCount > 0
+                    ? '이어서 다음 질문 수집·평가를 진행할까요?'
+                    : '질문 수집·평가를 시작할까요?');
+            if (!window.confirm(startMsg)) {
+                return;
+            }
+            if (!window.WithEval || !(await WithEval.ensureReady({}))) {
+                return;
+            }
+            paused = false;
+            await startBackgroundEvaluation();
+        });
+        if (btnCancel) btnCancel.addEventListener('click', async () => {
+            if (runId == null) {
+                return;
+            }
+            if (!window.confirm('Run #' + runId + ' 평가 실행을 취소할까요?\n'
+                + '서버에서 진행을 중단하고, 이미 완료된 질문 이력은 유지됩니다.')) {
+                return;
+            }
+            stopPolling();
+            running = false;
+            paused = false;
+            try {
+                const res = await fetch('/evaluation/runs/' + runId + '/cancel', { method: 'POST' });
+                if (!res.ok) {
+                    throw new Error('HTTP ' + res.status);
+                }
+                const data = await res.json();
+                stepError.hidden = true;
+                stepError.textContent = '';
+                applyProgress(data);
+                if (data.runStatus === 'CANCELLED') {
+                    setEvaluationTerminated(true);
+                }
+            } catch (e) {
+                stepError.textContent = '취소 요청 실패: ' + e.message;
+                stepError.hidden = false;
+                setUiState(false);
+            }
+        });
+        btnPause.addEventListener('click', async () => {
+            if (!window.confirm('평가 진행을 일시 중지할까요?\n「이어서 실행」으로 다시 시작할 수 있습니다.')) {
+                return;
+            }
+            paused = true;
+            running = false;
+            stopPolling();
+            if (runId != null) {
+                try {
+                    await fetch('/evaluation/runs/' + runId + '/pause', { method: 'POST' });
+                } catch (e) {
+                    // ignore
+                }
+            }
+            setUiState(false);
+            currentQuestion.textContent =
+                '일시 중지되었습니다. 현재 질문 처리가 끝나면 멈춥니다. 「이어서 실행」을 누르면 서버에서 다시 이어갑니다.';
+        });
+
+        setUiState(false);
+        updateProgress([[${completedCases}]], [[${totalCases}]]);
+        if ([[${allDone}]]) {
+            btnStart.disabled = true;
+        } else if (runId != null && (backgroundActiveOnLoad || runInProgressOnLoad)) {
+            startPolling();
+        }
+    </script>
+</section>
+</body>
+</html>

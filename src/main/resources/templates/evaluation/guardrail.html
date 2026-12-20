@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>가드레일·PII 검증</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title">가드레일·PII 검증</h1>
+    <p class="page-desc">PII 프로브·가드레일 프로브 카테고리 케이스의 이력만 필터링합니다.</p>
+    <div class="table-wrap">
+        <table th:if="${!turns.isEmpty()}">
+            <thead>
+            <tr><th>질문</th><th>응답(초)</th><th></th></tr>
+            </thead>
+            <tbody>
+            <tr th:each="turn : ${turns}">
+                <td th:text="${turn.question}"></td>
+                <td th:text="${T(kr.visitkorea.witheval.web.LatencyDisplay).seconds(turn.latencyMs)}"></td>
+                <td><a th:href="@{/evaluation/turns/{id}(id=${turn.id})}">상세</a></td>
+            </tr>
+            </tbody>
+        </table>
+        <div class="empty" th:if="${turns.isEmpty()}">해당 이력이 없습니다.</div>
+    </div>
+</section>
+</body>
+</html>

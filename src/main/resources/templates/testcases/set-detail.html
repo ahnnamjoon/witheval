@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title th:text="${set.name}">세트</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title" th:text="${set.name}">세트</h1>
+    <p class="page-desc">
+        <span th:text="${set.description}"></span>
+        · 활성 <strong th:text="${totalCount}">0</strong>건
+    </p>
+
+    <div class="toast" th:if="${toast}" th:text="${toast}"></div>
+
+    <div class="toolbar">
+        <a class="btn btn-primary witheval-guarded-link" th:href="@{/test-cases/new}">테스트케이스 추가</a>
+        <a class="btn witheval-guarded-link" th:href="@{/test-cases/sets/{id}/export(id=${set.id})}">엑셀 다운로드</a>
+        <a class="btn" th:href="@{/test-cases}">세트 목록</a>
+        <form th:action="@{/test-cases/sets/{id}/delete(id=${set.id})}" method="post"
+              class="inline-form witheval-guarded-form"
+              th:data-confirm="|「${set.name}」 세트 전체를 삭제할까요?\n\n활성 테스트케이스가 모두 숨겨집니다. (기존 평가 이력은 유지됩니다.) 되돌릴 수 없습니다.|">
+            <button class="btn btn-danger" type="submit">세트 삭제</button>
+        </form>
+    </div>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+            <tr>
+                <th>#</th>
+                <th>구분</th>
+                <th>질문</th>
+                <th>기대 지역</th>
+                <th>기간</th>
+                <th>지표</th>
+                <th>메뉴·탭·카드</th>
+                <th>참조 답변</th>
+                <th>관리</th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="c, stat : ${cases}">
+                <td th:text="${stat.count}"></td>
+                <td><span class="badge" th:text="${c.category}"></span></td>
+                <td th:text="${c.question}"></td>
+                <td th:text="${c.expectedRegion} ?: '-'"></td>
+                <td th:text="${c.expectedPeriod} ?: '-'"></td>
+                <td th:text="${c.expectedMetric} ?: '-'"></td>
+                <td>
+                    <span class="mono" th:text="${#strings.abbreviate((c.datalabMenu ?: '-') + ' > ' + (c.datalabTab ?: '-') + ' > ' + (c.datalabCard ?: '-'), 100)}"></span>
+                </td>
+                <td th:text="${#strings.abbreviate(c.referenceAnswer, 120)} ?: '-'"></td>
+                <td class="actions-cell">
+                    <a class="btn btn-sm" th:href="@{/test-cases/{id}/edit(id=${c.id})}">수정</a>
+                    <form th:action="@{|/test-cases/${c.id}/delete|}" method="post"
+                          class="inline-form witheval-guarded-form"
+                          th:data-confirm="|이 테스트케이스를 삭제할까요?\n\n(평가 이력의 참조는 유지됩니다.) 되돌릴 수 없습니다.|">
+                        <button class="btn btn-sm btn-danger" type="submit">삭제</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+        <div class="empty" th:if="${cases.isEmpty()}">활성 테스트케이스가 없습니다.</div>
+    </div>
+</section>
+</body>
+</html>

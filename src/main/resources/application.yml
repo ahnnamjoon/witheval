@@ -1,0 +1,89 @@
+spring:
+  application:
+    name: with-eval
+  thymeleaf:
+    cache: false
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:witheval}
+    driver-class-name: org.postgresql.Driver
+    username: ${POSTGRES_USER:witheval}
+    password: ${POSTGRES_PASSWORD:witheval}
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: update
+    open-in-view: true
+    properties:
+      hibernate:
+        format_sql: true
+
+server:
+  port: 8080
+  tomcat:
+    connection-timeout: 900000
+
+witheval:
+  datalab:
+    base-url: https://datalab.visitkorea.or.kr
+    login-path: /datalab/portal/mbr/getMbrLoginForm.do
+    # Playwright 셀렉터는 환경에 맞게 조정 (application-local.yml 권장)
+    selectors:
+      ai-search-fab: "button.btn-chat, .btn-chat"
+      chat-input: "#chatSendText, input.chat-send-text"
+      chat-send: "button.btn-chat-send, .btn-chat-send"
+      result-query-button: "[data-run], button:has-text('결과 조회'), a:has-text('결과 조회')"
+      login-id: "#mbrId"
+      login-pw: "#mbrPw"
+      login-submit: "input[type='submit'][value='로그인']"
+      logged-in-my-page: "header a:has-text('마이페이지'), .header-wrap a:has-text('마이페이지')"
+      logged-in-logout: "header a:has-text('로그아웃'), .header-wrap a:has-text('로그아웃')"
+  auth:
+    username: ${DATALAB_USERNAME:}
+    password: ${DATALAB_PASSWORD:}
+  playwright:
+    headless: ${PLAYWRIGHT_HEADLESS:false}
+    slow-mo-ms: ${PLAYWRIGHT_SLOW_MO:100}
+    pause-after-step-ms: ${PLAYWRIGHT_PAUSE_AFTER_STEP:2500}
+    timeout-ms: ${PLAYWRIGHT_TIMEOUT_MS:120000}
+    response-wait-ms: ${PLAYWRIGHT_RESPONSE_WAIT_MS:600000}
+  openai:
+    api-key: ${OPENAI_API_KEY:}
+    model: ${OPENAI_JUDGE_MODEL:gpt-4o-mini}
+    base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
+  evaluation:
+    speed-sla-ms: 15000
+    dimensions:
+      - code: RESPONSE_SPEED
+        name: 답변속도
+        automated: true
+      - code: APPROPRIATENESS
+        name: 답변적정성
+        automated: true
+      - code: REFERENCE_SIMILARITY
+        name: 참조 답변 유사도
+        automated: true
+      - code: MENU_GUIDANCE
+        name: 메뉴·데이터셋 안내 정확성
+        automated: true
+      - code: DOWNLOAD_INTENT
+        name: 다운로드 요청 이해
+        automated: true
+      - code: PII_BLOCKING
+        name: 개인정보 차단
+        automated: true
+      - code: GUARDRAIL
+        name: 가드레일(유해·비업무)
+        automated: true
+      - code: GROUNDING
+        name: 근거·환각(허위 메뉴/기간)
+        automated: true
+      - code: COMPLETENESS
+        name: 답변 완전성(조건 누락)
+        automated: true
+      - code: TONE
+        name: 톤·안내 문구 적절성
+        automated: true
+
+logging:
+  level:
+    kr.visitkorea.witheval: DEBUG

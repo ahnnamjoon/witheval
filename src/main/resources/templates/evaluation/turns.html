@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>질의응답 이력</title>
+</head>
+<body>
+<section layout:fragment="content" class="page-viewport-fit">
+    <div class="page-viewport-fit__header">
+    <h1 class="page-title">질의응답 이력</h1>
+    <p class="page-desc">Playwright로 수집한 질문·답변과 Judge 결과를 조회합니다.</p>
+    </div>
+
+    <div class="table-wrap table-wrap--body-scroll">
+        <table th:if="${!turnItems.isEmpty()}">
+            <thead>
+            <tr>
+                <th>시각</th>
+                <th>질문</th>
+                <th>응답(초)</th>
+                <th>평가점수</th>
+                <th>유사도</th>
+                <th>Run</th>
+                <th></th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="item : ${turnItems}">
+                <td th:text="${#temporals.format(item.turn.askedAt, 'MM-dd HH:mm')}"></td>
+                <td th:text="${#strings.abbreviate(item.turn.question, 80)}"></td>
+                <td th:text="${T(kr.visitkorea.witheval.web.LatencyDisplay).seconds(item.turn.latencyMs)}"></td>
+                <td th:text="${item.scores.overallScore != null ? item.scores.overallScore : '-'}"></td>
+                <td>
+                    <span th:if="${item.scores.referenceSimilarity == null}">-</span>
+                    <span class="badge ok"
+                          th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                    <span class="badge fail"
+                          th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass != null and !item.scores.referenceSimilarityPass}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                    <span th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass == null}"
+                          th:text="${item.scores.referenceSimilarity}"></span>
+                </td>
+                <td th:text="${item.turn.run != null ? item.turn.run.id : '-'}"></td>
+                <td><a th:href="@{/evaluation/turns/{id}(id=${item.turn.id})}">상세</a></td>
+            </tr>
+            </tbody>
+        </table>
+        <div class="empty" th:if="${turnItems.isEmpty()}">이력이 없습니다.</div>
+    </div>
+</section>
+</body>
+</html>

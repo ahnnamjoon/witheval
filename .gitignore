@@ -1,0 +1,9 @@
+.gradle/
+build/
+target/
+data/
+.idea/
+*.iml
+.env
+application-local.yml
+playwright/.cache/

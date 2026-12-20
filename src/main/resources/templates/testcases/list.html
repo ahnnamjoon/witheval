@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org"
+      xmlns:layout="http://www.ultraq.net.nz/thymeleaf/layout"
+      layout:decorate="~{layout/main}">
+<head>
+    <title>질문 세트</title>
+</head>
+<body>
+<section layout:fragment="content">
+    <h1 class="page-title">질문 세트 관리</h1>
+    <p class="page-desc">평가에 사용할 질문 묶음과 테스트케이스(기대 지역·기간·지표)를 관리합니다.</p>
+
+    <div class="toast" th:if="${toast}" th:text="${toast}"></div>
+
+    <div class="toolbar">
+        <a class="btn btn-primary witheval-guarded-link" th:href="@{/test-cases/new}">테스트케이스 등록</a>
+    </div>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+            <tr>
+                <th>세트명</th>
+                <th>케이스 수</th>
+                <th>설명</th>
+                <th>등록일</th>
+                <th></th>
+            </tr>
+            </thead>
+            <tbody>
+            <tr th:each="s : ${sets}">
+                <td th:text="${s.name}"></td>
+                <td th:text="${caseCounts[s.id]}">0</td>
+                <td th:text="${s.description}"></td>
+                <td th:text="${#temporals.format(s.createdAt, 'yyyy-MM-dd')}"></td>
+                <td class="actions-cell">
+                    <a th:href="@{/test-cases/sets/{id}(id=${s.id})}">목록</a>
+                    ·
+                    <a th:href="@{/test-cases/sets/{id}/export(id=${s.id})}">엑셀</a>
+                    ·
+                    <form th:action="@{/test-cases/sets/{id}/delete(id=${s.id})}" method="post"
+                          class="inline-form witheval-guarded-form"
+                          th:data-confirm="|「${s.name}」 질문 세트를 삭제할까요?\n\n포함된 테스트케이스도 목록에서 제거됩니다. (기존 평가 이력은 유지됩니다.) 되돌릴 수 없습니다.|">
+                        <button class="btn btn-sm btn-danger" type="submit">삭제</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+</section>
+</body>
+</html>
