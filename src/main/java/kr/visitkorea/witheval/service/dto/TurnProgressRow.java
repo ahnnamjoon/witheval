@@ -9,4 +9,6 @@ public record TurnProgressRow(
         boolean collectionError,
         Integer overallScore,
         Integer referenceSimilarity,
-        Boolean referenceSimilarityPass) {}
+        Boolean referenceSimilarityPass,
+        Boolean datalabFeedbackTarget,
+        boolean awaitingFeedbackDecision) {}

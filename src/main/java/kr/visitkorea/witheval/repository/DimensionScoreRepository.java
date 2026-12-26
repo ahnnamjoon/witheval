@@ -12,6 +12,8 @@ public interface DimensionScoreRepository extends JpaRepository<DimensionScore, 
 
     List<DimensionScore> findByChatTurnIdOrderByIdAsc(Long chatTurnId);
 
+    long countByChatTurn_Id(Long chatTurnId);
+
     List<DimensionScore> findByChatTurn_IdIn(Collection<Long> chatTurnIds);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)

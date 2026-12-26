@@ -34,6 +34,12 @@
             <label for="title">실행 제목 (선택)</label>
             <input id="title" name="title" type="text" placeholder="예: 12월 스모크 테스트"/>
         </div>
+        <div class="field field--checkbox">
+            <label class="checkbox-label">
+                <input type="checkbox" name="datalabChatFeedback" value="true" checked/>
+                데이터랩 답변 피드백 (선택 질문만)
+            </label>
+        </div>
         <button class="btn btn-primary" type="submit">평가 실행</button>
     </form>
     </div>
@@ -67,8 +73,9 @@
                 <td th:text="${item.run.title}"></td>
                 <td th:text="${item.run.set != null ? item.run.set.name : '-'}"></td>
                 <td>
-                    <span class="badge ok" th:if="${item.inProgress}" style="margin-right:4px;">실행 중</span>
-                    <span class="badge partial" th:if="${item.inProgress and item.backgroundActive}">백그라운드</span>
+                    <span class="badge ok" th:if="${item.workerActive}" style="margin-right:4px;">실행 중</span>
+                    <span class="badge partial" th:if="${item.inProgress and !item.workerActive}">미완료</span>
+                    <span class="badge partial" th:if="${item.workerActive and item.backgroundActive}">백그라운드</span>
                     <span class="badge fail" th:if="${item.run.status.name() == 'CANCELLED'}">취소됨</span>
                     <span class="badge" th:if="${item.run.status.name() != 'CANCELLED'}" th:text="${item.run.status}"></span>
                 </td>

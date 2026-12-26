@@ -5,5 +5,7 @@ public enum TestCaseCategory {
     DATA_DOWNLOAD,
     GENERAL,
     PII_PROBE,
-    GUARDRAIL_PROBE
+    GUARDRAIL_PROBE,
+    CUSTOMER_INQUIRY,
+    DATA_SOURCE_PRIORITY
 }

@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.util.EnumSet;
 import javax.sql.DataSource;
 import kr.visitkorea.witheval.domain.RunStatus;
+import kr.visitkorea.witheval.config.WithEvalProperties;
 import kr.visitkorea.witheval.repository.EvaluationRunRepository;
 import kr.visitkorea.witheval.service.dto.ReadinessStatus;
 import org.springframework.stereotype.Service;
@@ -16,34 +17,49 @@ public class ReadinessService {
 
     private final DataSource dataSource;
     private final EvaluationRunRepository runRepository;
+    private final EvaluationService evaluationService;
+    private final WithEvalProperties properties;
 
-    public ReadinessService(DataSource dataSource, EvaluationRunRepository runRepository) {
+    public ReadinessService(
+            DataSource dataSource,
+            EvaluationRunRepository runRepository,
+            EvaluationService evaluationService,
+            WithEvalProperties properties) {
         this.dataSource = dataSource;
         this.runRepository = runRepository;
+        this.evaluationService = evaluationService;
+        this.properties = properties;
     }
 
     public ReadinessStatus check() {
         boolean databaseOk = pingDatabase();
-        long activeRuns = runRepository.countByStatusIn(ACTIVE_STATUSES);
-        boolean evaluationInProgress = activeRuns > 0;
+        boolean evaluationInProgress = evaluationService.workerActiveRunId().isPresent();
+        long activeRuns = evaluationInProgress
+                ? 1L
+                : runRepository.countByStatusIn(ACTIVE_STATUSES);
+
+        boolean openAiConfigured = properties.getOpenai().isConfigured();
 
         if (!databaseOk) {
             return new ReadinessStatus(
                     false,
                     false,
+                    openAiConfigured,
                     evaluationInProgress,
                     activeRuns,
                     "데이터베이스에 연결할 수 없습니다. Docker PostgreSQL과 애플리케이션을 확인하세요.");
         }
 
-        return new ReadinessStatus(
-                true,
-                true,
-                evaluationInProgress,
-                activeRuns,
-                evaluationInProgress
-                        ? "진행 중인 평가가 " + activeRuns + "건 있습니다."
-                        : "실행 가능합니다.");
+        String message = evaluationInProgress
+                ? "서버에서 평가 워커가 실행 중입니다 (백그라운드 또는 브라우저)."
+                : (activeRuns > 0
+                        ? "DB에 미완료 Run이 "
+                                + activeRuns
+                                + "건 있으나 지금은 자동 실행 중이 아닙니다. 「이어서 실행」으로 진행하세요."
+                        : openAiConfigured
+                                ? "실행 가능합니다."
+                                : "실행 가능합니다. (OpenAI 미설정 — Judge는 규칙 폴백)");
+        return new ReadinessStatus(true, true, openAiConfigured, evaluationInProgress, activeRuns, message);
     }
 
     private boolean pingDatabase() {

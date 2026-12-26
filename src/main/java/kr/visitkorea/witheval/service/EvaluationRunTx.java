@@ -2,7 +2,11 @@ package kr.visitkorea.witheval.service;
 
 import java.time.Instant;
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import kr.visitkorea.witheval.domain.ChatTurn;
+import kr.visitkorea.witheval.domain.DatalabChatFeedbackStatus;
 import kr.visitkorea.witheval.domain.DimensionScore;
 import kr.visitkorea.witheval.domain.EvaluationRun;
 import kr.visitkorea.witheval.domain.RunStatus;
@@ -89,6 +93,7 @@ public class EvaluationRunTx {
     @Transactional
     public void persistJudgeScores(Long turnId, JudgeResult judge) {
         ChatTurn turn = chatTurnRepository.findById(turnId).orElseThrow();
+        dimensionScoreRepository.deleteAllByChatTurnId(turnId);
         for (JudgeResult.DimensionVerdict v : judge.dimensions()) {
             DimensionScore score = new DimensionScore();
             score.setChatTurn(turn);
@@ -103,12 +108,17 @@ public class EvaluationRunTx {
 
     @Transactional
     public RunStatus updateRunAfterStep(Long runId, int completed, int total, boolean stepCollectionError) {
+        return updateRunAfterStep(runId, completed, total, stepCollectionError, false);
+    }
+
+    public RunStatus updateRunAfterStep(
+            Long runId, int completed, int total, boolean stepCollectionError, boolean deferCompletion) {
         EvaluationRun run = runRepository.findById(runId).orElseThrow();
         if (run.getStatus() == RunStatus.CANCELLED) {
             return RunStatus.CANCELLED;
         }
         boolean allDone = completed >= total;
-        if (allDone) {
+        if (allDone && !deferCompletion) {
             RunStatus finalStatus = stepCollectionError || run.getStatus() == RunStatus.PARTIAL
                     ? RunStatus.PARTIAL
                     : RunStatus.COMPLETED;
@@ -150,6 +160,80 @@ public class EvaluationRunTx {
         dimensionScoreRepository.deleteAllByRunId(runId);
         chatTurnRepository.deleteAllByRunId(runId);
         runRepository.deleteById(runId);
+    }
+
+    @Transactional
+    public void beginAwaitingFeedbackSelection(Long runId, long turnId) {
+        EvaluationRun run = runRepository.findById(runId).orElseThrow();
+        run.setAwaitingFeedbackTurnId(turnId);
+        run.setStatus(RunStatus.RUNNING);
+        runRepository.save(run);
+        ChatTurn turn = chatTurnRepository.findById(turnId).orElseThrow();
+        turn.setDatalabFeedbackTarget(null);
+        chatTurnRepository.save(turn);
+    }
+
+    @Transactional
+    public void clearAwaitingFeedback(Long runId) {
+        EvaluationRun run = runRepository.findById(runId).orElseThrow();
+        run.setAwaitingFeedbackTurnId(null);
+        runRepository.save(run);
+    }
+
+    @Transactional
+    public void setTurnFeedbackTarget(long turnId, boolean target) {
+        ChatTurn turn = chatTurnRepository.findById(turnId).orElseThrow();
+        turn.setDatalabFeedbackTarget(target);
+        chatTurnRepository.save(turn);
+    }
+
+    @Transactional
+    public void saveDatalabChatFeedback(
+            long turnId,
+            DatalabChatFeedbackStatus status,
+            String feedbackText,
+            String detail) {
+        ChatTurn turn = chatTurnRepository.findById(turnId).orElseThrow();
+        turn.setDatalabFeedbackStatus(status);
+        turn.setDatalabFeedbackText(feedbackText);
+        turn.setDatalabFeedbackDetail(detail);
+        if (status == DatalabChatFeedbackStatus.SUBMITTED || status == DatalabChatFeedbackStatus.FAILED) {
+            turn.setDatalabFeedbackAt(Instant.now());
+        } else {
+            turn.setDatalabFeedbackAt(null);
+        }
+    }
+
+    /** 진행 이력에서 질문 한 건을 제거합니다. 해당 테스트케이스는 이후 단계에서 다시 실행됩니다. */
+    @Transactional
+    public void deleteTurnFromRun(Long runId, Long turnId) {
+        ChatTurn turn = chatTurnRepository.findById(turnId).orElseThrow();
+        if (turn.getRun() == null || !turn.getRun().getId().equals(runId)) {
+            throw new java.util.NoSuchElementException("Turn not in run: " + turnId);
+        }
+        dimensionScoreRepository.deleteAllByChatTurnId(turnId);
+        chatTurnRepository.delete(turn);
+
+        EvaluationRun run = runRepository.findById(runId).orElseThrow();
+        if (run.getSet() == null) {
+            return;
+        }
+        List<TestCase> allCases =
+                testCaseRepository.findBySetIdAndActiveTrueOrderByIdAsc(run.getSet().getId());
+        int total = allCases.size();
+        Set<Long> doneTestCaseIds = new HashSet<>();
+        for (ChatTurn existing : chatTurnRepository.findByRunIdOrderByIdAsc(runId)) {
+            if (existing.getTestCase() != null) {
+                doneTestCaseIds.add(existing.getTestCase().getId());
+            }
+        }
+        int completed = doneTestCaseIds.size();
+        if (completed < total
+                && (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.PARTIAL)) {
+            run.setStatus(RunStatus.RUNNING);
+            run.setFinishedAt(null);
+            runRepository.save(run);
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

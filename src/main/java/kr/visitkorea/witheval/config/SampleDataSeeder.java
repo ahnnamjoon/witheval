@@ -40,63 +40,50 @@ class SampleDataSeeder {
                 DatalabTestCaseCatalog::all,
                 DatalabTestCaseCatalog.EXPECTED_CASE_COUNT,
                 true);
+        for (PriorityAxisTestCaseCatalog.AxisSetDefinition axisSet : PriorityAxisTestCaseCatalog.AXIS_SETS) {
+            ensureCatalogSet(
+                    axisSet.setName(),
+                    axisSet.setDescription(),
+                    () -> PriorityAxisTestCaseCatalog.forAxis(axisSet.axis()),
+                    PriorityAxisTestCaseCatalog.CASES_PER_AXIS,
+                    true,
+                    false);
+        }
+        deactivateRetiredSets();
         ensureCatalogSet(
-                AmbiguousIntentTestCaseCatalog.SET_NAME,
-                AmbiguousIntentTestCaseCatalog.SET_DESCRIPTION,
-                AmbiguousIntentTestCaseCatalog::all,
-                AmbiguousIntentTestCaseCatalog.EXPECTED_CASE_COUNT,
-                true);
-        ensureCatalogSet(
-                MenuGuidanceFullMenuTestCaseCatalog.SET_NAME,
-                MenuGuidanceFullMenuTestCaseCatalog.SET_DESCRIPTION,
-                MenuGuidanceFullMenuTestCaseCatalog::all,
-                MenuGuidanceFullMenuTestCaseCatalog.EXPECTED_CASE_COUNT,
-                true);
-        ensureCatalogSet(
-                DataDownloadRegionPairTestCaseCatalog.SET_NAME,
-                DataDownloadRegionPairTestCaseCatalog.SET_DESCRIPTION,
-                DataDownloadRegionPairTestCaseCatalog::all,
-                DataDownloadRegionPairTestCaseCatalog.EXPECTED_CASE_COUNT,
-                true);
-        refreshLegacyMainSetMenuMetadata();
+                CustomerInquiryTestCaseCatalog.SET_NAME,
+                CustomerInquiryTestCaseCatalog.SET_DESCRIPTION,
+                CustomerInquiryTestCaseCatalog::all,
+                CustomerInquiryTestCaseCatalog.EXPECTED_CASE_COUNT,
+                true,
+                false);
     }
 
-    private void refreshLegacyMainSetMenuMetadata() {
-        setRepository.findByName(DatalabTestCaseCatalog.LEGACY_SET_NAME).ifPresent(legacy -> {
-            List<TestCase> existing = caseRepository.findBySetIdAndActiveTrueOrderByIdAsc(legacy.getId());
-            if (existing.isEmpty()) {
-                return;
-            }
-            log.warn(
-                    "Enriching menu·tab·card on legacy set '{}' ({} cases)",
-                    legacy.getName(),
-                    existing.size());
-            int updated = 0;
-            for (TestCase tc : existing) {
-                DatalabTestCaseCatalog.Row enriched =
-                        DatalabTestCaseReferenceEnricher.enrich(toCatalogRow(tc));
-                tc.setExpectedMenuHint(enriched.menuHint());
-                tc.setDatalabMenu(enriched.datalabMenu());
-                tc.setDatalabTab(enriched.datalabTab());
-                tc.setDatalabCard(enriched.datalabCard());
-                tc.setReferenceAnswer(enriched.referenceAnswer());
-                caseRepository.save(tc);
-                updated++;
-            }
-            log.info("Enriched {} test cases in legacy set '{}'", updated, legacy.getName());
-        });
+    private void deactivateRetiredSets() {
+        String[] retired = {
+            MenuGuidanceFullMenuTestCaseCatalog.SET_NAME,
+            DataDownloadRegionPairTestCaseCatalog.SET_NAME,
+            AmbiguousIntentTestCaseCatalog.SET_NAME,
+            DatalabTestCaseCatalog.LEGACY_SET_NAME,
+            DatalabTestCaseCatalog.LEGACY_SET_NAME_110,
+            "데이터랩 AI 검색 평가 110건",
+        };
+        String[] retiredPriority100 = PriorityAxisTestCaseCatalog.RETIRED_100_CASE_SET_NAMES;
+        String[] allRetired = new String[retired.length + retiredPriority100.length];
+        System.arraycopy(retired, 0, allRetired, 0, retired.length);
+        System.arraycopy(retiredPriority100, 0, allRetired, retired.length, retiredPriority100.length);
+        retired = allRetired;
+        for (String name : retired) {
+            setRepository.findByName(name).ifPresent(set -> {
+                if (set.isActive()) {
+                    log.info("Deactivating retired test set '{}'", name);
+                    set.setActive(false);
+                    setRepository.save(set);
+                }
+            });
+        }
     }
 
-    private static DatalabTestCaseCatalog.Row toCatalogRow(TestCase tc) {
-        return new DatalabTestCaseCatalog.Row(
-                tc.getCategory(),
-                tc.getQuestion(),
-                tc.getExpectedRegion(),
-                tc.getExpectedPeriod(),
-                tc.getExpectedMetric(),
-                tc.getExpectedMenuHint(),
-                tc.getJudgeContext());
-    }
 
     private void ensureCatalogSet(
             String setName,
@@ -104,6 +91,16 @@ class SampleDataSeeder {
             Supplier<List<DatalabTestCaseCatalog.Row>> rowsSupplier,
             int expectedCount,
             boolean requireReferenceAnswers) {
+        ensureCatalogSet(setName, description, rowsSupplier, expectedCount, requireReferenceAnswers, true);
+    }
+
+    private void ensureCatalogSet(
+            String setName,
+            String description,
+            Supplier<List<DatalabTestCaseCatalog.Row>> rowsSupplier,
+            int expectedCount,
+            boolean requireReferenceAnswers,
+            boolean requireMenuMetadata) {
         List<DatalabTestCaseCatalog.Row> catalogRows = rowsSupplier.get();
         var existing = setRepository.findByName(setName);
         if (existing.isPresent()) {
@@ -121,7 +118,7 @@ class SampleDataSeeder {
             boolean descriptionOk = description.equals(set.getDescription());
             boolean referencesOk = !requireReferenceAnswers || withReference == expectedCount;
             boolean menuMetaOk =
-                    !requireReferenceAnswers
+                    !requireMenuMetadata
                             || (withMenuMeta == expectedCount
                                     && withTabMeta == expectedCount
                                     && withCardMeta == expectedCount);

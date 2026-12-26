@@ -14,7 +14,7 @@ public final class AmbiguousIntentTestCaseCatalog {
     public static final String SET_NAME = "다운로드·메뉴 혼동 평가 50건";
 
     public static final String SET_DESCRIPTION =
-            "v1.1 — 다운로드 vs 메뉴 안내 의도 혼동 50건 (GNB 메뉴·탭·카드·참조답변, 문장 100자 이하)";
+            "v1.2 — 다운로드 vs 메뉴 안내 혼동 50건 (AI 보고서 언급 질문 제외, 문장 100자 이하)";
 
     public static final int EXPECTED_CASE_COUNT = 50;
 
@@ -412,12 +412,12 @@ public final class AmbiguousIntentTestCaseCatalog {
                 "리포트 vs 원본·메뉴"
             },
             {
-                "AI 보고서 말고 대시보드에서 관광소비 다운받는 곳",
+                "리포트 말고 빅데이터 대시보드에서 관광소비 보는 곳",
                 null,
                 null,
                 "관광 소비",
                 "지역별 관광 현황",
-                "AI보고서 vs 대시보드 혼동"
+                "리포트 vs 대시보드 혼동"
             },
             {
                 "회원가입한 계정으로 관광객 수 엑셀 — 메뉴 먼저 알려줘",

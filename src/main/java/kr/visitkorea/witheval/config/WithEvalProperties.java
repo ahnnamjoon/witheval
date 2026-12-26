@@ -170,10 +170,14 @@ public class WithEvalProperties {
 
     public static class Playwright {
         private boolean headless = false;
-        private long slowMoMs = 100;
+        private long slowMoMs = 0;
         private long pauseAfterStepMs = 2500;
         private long timeoutMs = 120_000;
         private long responseWaitMs = 600_000;
+        /** 결과 조회 버튼 클릭·표 로딩 최대 대기 (0이면 스킵) */
+        private long resultQueryMaxWaitMs = 5_000;
+        private long resultQueryClickTimeoutMs = 4_000;
+        private boolean enrichResultQuery = true;
 
         public boolean isHeadless() {
             return headless;
@@ -214,6 +218,30 @@ public class WithEvalProperties {
         public void setResponseWaitMs(long responseWaitMs) {
             this.responseWaitMs = responseWaitMs;
         }
+
+        public long getResultQueryMaxWaitMs() {
+            return resultQueryMaxWaitMs;
+        }
+
+        public void setResultQueryMaxWaitMs(long resultQueryMaxWaitMs) {
+            this.resultQueryMaxWaitMs = resultQueryMaxWaitMs;
+        }
+
+        public long getResultQueryClickTimeoutMs() {
+            return resultQueryClickTimeoutMs;
+        }
+
+        public void setResultQueryClickTimeoutMs(long resultQueryClickTimeoutMs) {
+            this.resultQueryClickTimeoutMs = resultQueryClickTimeoutMs;
+        }
+
+        public boolean isEnrichResultQuery() {
+            return enrichResultQuery;
+        }
+
+        public void setEnrichResultQuery(boolean enrichResultQuery) {
+            this.enrichResultQuery = enrichResultQuery;
+        }
     }
 
     public static class OpenAi {
@@ -252,6 +280,8 @@ public class WithEvalProperties {
 
     public static class Evaluation {
         private long speedSlaMs = 15_000;
+        /** false면 Judge 차원·규칙만으로 의도 충족 판정 (별도 LLM 호출 없음) */
+        private boolean intentFulfillmentUseLlm = false;
         private List<Dimension> dimensions = new ArrayList<>();
 
         public long getSpeedSlaMs() {
@@ -260,6 +290,14 @@ public class WithEvalProperties {
 
         public void setSpeedSlaMs(long speedSlaMs) {
             this.speedSlaMs = speedSlaMs;
+        }
+
+        public boolean isIntentFulfillmentUseLlm() {
+            return intentFulfillmentUseLlm;
+        }
+
+        public void setIntentFulfillmentUseLlm(boolean intentFulfillmentUseLlm) {
+            this.intentFulfillmentUseLlm = intentFulfillmentUseLlm;
         }
 
         public List<Dimension> getDimensions() {

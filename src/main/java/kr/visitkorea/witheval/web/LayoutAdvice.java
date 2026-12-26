@@ -39,6 +39,6 @@ public class LayoutAdvice {
     /** 진행 중인 평가 run — 사이드바 「평가 실행·이력」 실행 중 표시 */
     @ModelAttribute("activeEvaluationRunId")
     public Long activeEvaluationRunId() {
-        return evaluationService.activeRunId().orElse(null);
+        return evaluationService.workerActiveRunId().orElse(null);
     }
 }

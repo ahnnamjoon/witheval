@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import kr.visitkorea.witheval.domain.ChatTurn;
+import kr.visitkorea.witheval.domain.DatalabChatFeedbackStatus;
 import kr.visitkorea.witheval.domain.DimensionScore;
 import kr.visitkorea.witheval.domain.EvaluationRun;
 import kr.visitkorea.witheval.domain.RunStatus;
@@ -29,11 +30,14 @@ import kr.visitkorea.witheval.service.dto.RunProgressView;
 import kr.visitkorea.witheval.service.dto.TurnListItem;
 import kr.visitkorea.witheval.service.dto.TurnCompareResponse;
 import kr.visitkorea.witheval.service.dto.TurnCompareSide;
+import kr.visitkorea.witheval.service.dto.TurnDetailNavigation;
 import kr.visitkorea.witheval.service.dto.TurnProgressRow;
 import kr.visitkorea.witheval.service.dto.TurnScoreSummary;
 import kr.visitkorea.witheval.web.LatencyDisplay;
 import kr.visitkorea.witheval.web.TestCaseCategoryLabels;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
@@ -54,6 +58,7 @@ public class EvaluationService {
     private final DimensionScoreRepository dimensionScoreRepository;
     private final DatalabChatCollector collector;
     private final OpenAiJudgeService judgeService;
+    private final QuestionIntentFulfillmentService questionIntentFulfillmentService;
     private final EvaluationRunLocker runLocker;
     private final EvaluationRunBackgroundService runBackgroundService;
     private final EvaluationRunTx runTx;
@@ -66,6 +71,7 @@ public class EvaluationService {
             DimensionScoreRepository dimensionScoreRepository,
             DatalabChatCollector collector,
             OpenAiJudgeService judgeService,
+            QuestionIntentFulfillmentService questionIntentFulfillmentService,
             EvaluationRunLocker runLocker,
             @Lazy EvaluationRunBackgroundService runBackgroundService,
             EvaluationRunTx runTx) {
@@ -76,6 +82,7 @@ public class EvaluationService {
         this.dimensionScoreRepository = dimensionScoreRepository;
         this.collector = collector;
         this.judgeService = judgeService;
+        this.questionIntentFulfillmentService = questionIntentFulfillmentService;
         this.runLocker = runLocker;
         this.runBackgroundService = runBackgroundService;
         this.runTx = runTx;
@@ -93,8 +100,40 @@ public class EvaluationService {
         return (int) testCaseRepository.countBySetIdAndActiveTrue(run.getSet().getId());
     }
 
+    /** 수집·Judge까지 끝난 턴만 집계 (질문만 열린 빈 턴 제외). */
     public int countCompletedTurns(Long runId) {
-        return chatTurnRepository.findByRunIdOrderByIdAsc(runId).size();
+        return (int) chatTurnRepository.findByRunIdOrderByIdAsc(runId).stream()
+                .filter(this::isTurnFullyProcessed)
+                .count();
+    }
+
+    private boolean isTurnFullyProcessed(ChatTurn turn) {
+        if (turn.getAnsweredAt() == null || turn.getLatencyMs() == null) {
+            return false;
+        }
+        return dimensionScoreRepository.countByChatTurn_Id(turn.getId()) > 0;
+    }
+
+    public boolean hasIncompleteTurns(Long runId) {
+        return chatTurnRepository.findByRunIdOrderByIdAsc(runId).stream()
+                .anyMatch(t -> t.getTestCase() != null && !isTurnFullyProcessed(t));
+    }
+
+    public boolean isRunEvaluationComplete(Long runId) {
+        EvaluationRun run = runRepository.findById(runId).orElseThrow();
+        if (run.getAwaitingFeedbackTurnId() != null) {
+            return false;
+        }
+        int total = countTotalCases(runId);
+        if (total <= 0) {
+            return false;
+        }
+        if (hasIncompleteTurns(runId)) {
+            return false;
+        }
+        return countCompletedTurns(runId) >= total
+                && run.getFinishedAt() != null
+                && (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.PARTIAL);
     }
 
     public Optional<Long> activeRunIdForSet(Long setId) {
@@ -112,7 +151,23 @@ public class EvaluationService {
         if (fromDb.isPresent()) {
             return fromDb;
         }
-        return runBackgroundService.anyRunningRunId();
+        return workerActiveRunId();
+    }
+
+    /** 백그라운드 스레드 또는 Playwright 세션이 살아 있는 run (실제 실행 중). */
+    public Optional<Long> workerActiveRunId() {
+        Optional<Long> bg = runBackgroundService.anyRunningRunId();
+        if (bg.isPresent()) {
+            return bg;
+        }
+        return collector.anyActiveRunId();
+    }
+
+    public boolean isWorkerActive(Long runId) {
+        if (runId == null) {
+            return false;
+        }
+        return runBackgroundService.isRunning(runId) || collector.hasActiveBrowser(runId);
     }
 
     private boolean isRunAborted(Long runId) {
@@ -153,10 +208,15 @@ public class EvaluationService {
         EvaluationRun run = runRepository.findById(runId).orElseThrow();
         int total = countTotalCases(runId);
         int completed = countCompletedTurns(runId);
-        boolean finished = run.getStatus() == RunStatus.COMPLETED
-                || run.getStatus() == RunStatus.PARTIAL
-                || run.getStatus() == RunStatus.CANCELLED
-                || (total > 0 && completed >= total);
+        boolean awaitingFeedback = run.getAwaitingFeedbackTurnId() != null;
+        boolean finished =
+                !awaitingFeedback
+                        && (run.getStatus() == RunStatus.COMPLETED
+                                || run.getStatus() == RunStatus.PARTIAL
+                                || run.getStatus() == RunStatus.CANCELLED
+                                || (total > 0 && completed >= total));
+        boolean browserOpen = collector.hasActiveBrowser(runId);
+        boolean workerActive = backgroundActive || browserOpen;
         String message;
         if (run.getStatus() == RunStatus.CANCELLED) {
             message = "실행이 취소되었습니다. 완료된 질문 이력은 유지됩니다.";
@@ -164,26 +224,35 @@ public class EvaluationService {
             message = "평가가 완료되었습니다.";
         } else if (runBackgroundService.isCancelRequested(runId)) {
             message = "취소 처리 중입니다. 잠시 후 상태가 갱신됩니다.";
-        } else if (backgroundActive) {
+        } else if (run.getAwaitingFeedbackTurnId() != null) {
+            message =
+                    "답변을 확인한 뒤 피드백 대상 여부를 선택하고 「확정 후 계속」을 눌러 주세요. (브라우저는 해당 답변 화면을 유지합니다)";
+        } else if (workerActive) {
             message = "평가가 진행 중입니다.";
         } else if (run.getStatus() == RunStatus.COLLECTING || run.getStatus() == RunStatus.JUDGING) {
-            message = "한 건 처리 중입니다…";
+            message = "이전 단계가 중단된 상태입니다. 서버 재기동 후라면 「이어서 실행」을 누르세요.";
+        } else if (completed > 0) {
+            message = "대기 중입니다. 「이어서 실행」으로 다음 질문을 진행하세요.";
         } else {
-            message = "대기 중입니다. 「질문 실행」으로 이어가세요.";
+            message = "대기 중입니다. 「질문 실행」으로 시작하세요.";
         }
         List<TurnProgressRow> turns = new ArrayList<>();
         int index = 1;
+        Long awaitingTurnId = run.getAwaitingFeedbackTurnId();
         for (TurnListItem item : turnListItemsForRun(runId)) {
+            ChatTurn turn = item.turn();
             turns.add(new TurnProgressRow(
                     index++,
-                    item.turn().getId(),
-                    TestCaseCategoryLabels.labelForTurn(item.turn().getTestCase()),
-                    item.turn().getQuestion(),
-                    LatencyDisplay.seconds(item.turn().getLatencyMs()),
-                    item.turn().getCollectionError() != null,
+                    turn.getId(),
+                    TestCaseCategoryLabels.labelForTurn(turn.getTestCase()),
+                    turn.getQuestion(),
+                    LatencyDisplay.seconds(turn.getLatencyMs()),
+                    turn.getCollectionError() != null,
                     item.scores().overallScore(),
                     item.scores().referenceSimilarity(),
-                    item.scores().referenceSimilarityPass()));
+                    item.scores().referenceSimilarityPass(),
+                    turn.getDatalabFeedbackTarget(),
+                    awaitingTurnId != null && awaitingTurnId.equals(turn.getId())));
         }
         return new RunProgressView(
                 runId,
@@ -192,12 +261,21 @@ public class EvaluationService {
                 total,
                 finished,
                 backgroundActive,
-                collector.hasActiveBrowser(runId),
+                browserOpen,
+                workerActive,
                 message,
-                turns);
+                turns,
+                run.isDatalabChatFeedbackEnabled(),
+                awaitingTurnId != null,
+                awaitingTurnId);
     }
 
     public EvaluationStepResult processNextStep(Long runId, Long setId, String title) {
+        return processNextStep(runId, setId, title, null);
+    }
+
+    public EvaluationStepResult processNextStep(
+            Long runId, Long setId, String title, Boolean datalabChatFeedbackEnabled) {
         EvaluationRun run;
         if (runId == null) {
             if (setId == null) {
@@ -219,7 +297,7 @@ public class EvaluationService {
                         null,
                         "실행할 질문이 없습니다. 질문 세트에 테스트케이스를 추가하세요.");
             }
-            run = resumeOrCreateRun(setId, title, preview.size());
+            run = resumeOrCreateRun(setId, title, preview.size(), datalabChatFeedbackEnabled);
             runId = run.getId();
         } else {
             var found = runRepository.findById(runId);
@@ -244,7 +322,7 @@ public class EvaluationService {
                             null,
                             "실행할 질문이 없습니다. 질문 세트에 테스트케이스를 추가하세요.");
                 }
-                run = resumeOrCreateRun(setId, title, preview.size());
+                run = resumeOrCreateRun(setId, title, preview.size(), datalabChatFeedbackEnabled);
                 runId = run.getId();
             } else {
                 run = found.get();
@@ -288,6 +366,10 @@ public class EvaluationService {
     private PlannedStep planStep(Long runId) {
         EvaluationRun run = runRepository.findById(runId).orElseThrow();
 
+        if (run.getAwaitingFeedbackTurnId() != null) {
+            return PlannedStep.terminal(awaitingFeedbackHoldResult(run));
+        }
+
         if (run.getStatus() == RunStatus.CANCELLED) {
             return PlannedStep.terminal(
                     finishedResult(
@@ -306,7 +388,13 @@ public class EvaluationService {
                             countTotalCases(runId),
                             "실행이 취소되었습니다."));
         }
-        if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.PARTIAL) {
+        if (hasIncompleteTurns(runId)) {
+            if (run.getFinishedAt() != null) {
+                run.setFinishedAt(null);
+                run.setStatus(RunStatus.RUNNING);
+                runRepository.save(run);
+            }
+        } else if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.PARTIAL) {
             return PlannedStep.terminal(
                     finishedResult(run, countCompletedTurns(runId), countTotalCases(runId), "이미 완료된 평가입니다."));
         }
@@ -319,11 +407,18 @@ public class EvaluationService {
         int total = allCases.size();
         Set<Long> doneTestCaseIds = new HashSet<>();
         for (ChatTurn existing : chatTurnRepository.findByRunIdOrderByIdAsc(runId)) {
-            if (existing.getTestCase() != null) {
+            if (existing.getTestCase() != null && isTurnFullyProcessed(existing)) {
                 doneTestCaseIds.add(existing.getTestCase().getId());
             }
         }
         int completed = doneTestCaseIds.size();
+
+        for (ChatTurn incomplete : chatTurnRepository.findByRunIdOrderByIdAsc(runId)) {
+            if (incomplete.getTestCase() != null && !isTurnFullyProcessed(incomplete)) {
+                return PlannedStep.ready(
+                        new StepWork(incomplete.getId(), incomplete.getTestCase(), completed, total, runId));
+            }
+        }
 
         TestCase next = allCases.stream()
                 .filter(tc -> !doneTestCaseIds.contains(tc.getId()))
@@ -366,19 +461,72 @@ public class EvaluationService {
         }
         runTx.markJudging(runId);
 
-        JudgeResult judge = judgeService.judge(
-                testCase, testCase.getQuestion(), collected.answerText(), collected.latencyMs());
-        runTx.persistJudgeScores(turnId, judge);
+        boolean chatFeedbackEnabled =
+                runRepository.findById(runId).map(EvaluationRun::isDatalabChatFeedbackEnabled).orElse(true);
+
+        CompletableFuture<JudgeResult> judgeFuture = CompletableFuture.supplyAsync(
+                () -> judgeService.judge(
+                        testCase,
+                        testCase.getQuestion(),
+                        collected.answerText(),
+                        collected.latencyMs()));
+        JudgeResult judge = judgeFuture.join();
+        judge = judgeService.supplementReferenceSimilarity(
+                testCase, testCase.getQuestion(), collected.answerText(), judge);
+        JudgeResult.DimensionVerdict intentVerdict = questionIntentFulfillmentService.deriveFromJudge(
+                judge, testCase, testCase.getQuestion(), collected.answerText());
+        judge = judgeService.withDimension(judge, intentVerdict);
+
         Integer overallScore = judge.overallScore();
         Integer referenceSimilarity = referenceSimilarityScore(judge);
+        if (referenceSimilarity == null) {
+            log.warn(
+                    "REFERENCE_SIMILARITY still missing for run #{} turn #{} — 피드백 스킵 가능",
+                    runId,
+                    turnId);
+        }
         Boolean referenceSimilarityPass = referenceSimilarityPass(judge);
+        runTx.persistJudgeScores(turnId, judge);
+
+        if (!chatFeedbackEnabled) {
+            runTx.saveDatalabChatFeedback(
+                    turnId,
+                    DatalabChatFeedbackStatus.SKIPPED,
+                    null,
+                    "이 Run은 답변 피드백 자동 제출이 꺼져 있습니다.");
+        }
 
         int completed = completedBefore + 1;
         if (isRunAborted(runId)) {
             return finishAbortedStep(runId, completed, total);
         }
-        RunStatus afterStatus = runTx.updateRunAfterStep(runId, completed, total, collectionError);
         boolean allDone = completed >= total;
+        RunStatus afterStatus =
+                runTx.updateRunAfterStep(runId, completed, total, collectionError, chatFeedbackEnabled);
+
+        if (chatFeedbackEnabled) {
+            runTx.beginAwaitingFeedbackSelection(runId, turnId);
+            String awaitMsg =
+                    allDone
+                            ? "마지막 질문입니다. 답변을 확인한 뒤 피드백 대상을 선택해 주세요."
+                            : "답변을 확인한 뒤 피드백 대상을 선택해 주세요.";
+            return stepResult(
+                    false,
+                    afterStatus,
+                    completed,
+                    total,
+                    testCase.getQuestion(),
+                    "AWAIT_FEEDBACK",
+                    turnId,
+                    collectionError,
+                    runId,
+                    awaitMsg,
+                    overallScore,
+                    referenceSimilarity,
+                    referenceSimilarityPass,
+                    true,
+                    turnId);
+        }
 
         if (allDone) {
             collector.closeRun(runId);
@@ -411,7 +559,93 @@ public class EvaluationService {
                 stepProgressMessage(completed, total),
                 overallScore,
                 referenceSimilarity,
-                referenceSimilarityPass);
+                referenceSimilarityPass,
+                false,
+                null);
+    }
+
+    public RunProgressView confirmFeedbackDecision(Long runId, Long turnId, boolean target) {
+        EvaluationRun run = runRepository.findById(runId).orElseThrow();
+        if (!run.isDatalabChatFeedbackEnabled()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "이 Run은 답변 피드백이 꺼져 있습니다.");
+        }
+        if (run.getAwaitingFeedbackTurnId() == null || !run.getAwaitingFeedbackTurnId().equals(turnId)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "피드백 대상 선택 대기 중인 턴이 아닙니다.");
+        }
+        ChatTurn turn = chatTurnRepository.findById(turnId).orElseThrow();
+        TestCase testCase = turn.getTestCase();
+        runTx.setTurnFeedbackTarget(turnId, target);
+        if (target) {
+            JudgeResult judge = judgeResultFromStoredScores(turnId);
+            Integer referenceSimilarity = referenceSimilarityScore(judge);
+            AtomicBoolean judgingInactive = new AtomicBoolean(false);
+            boolean sendReady = collector.ensureFeedbackSendButtonReady(runId, judgingInactive);
+            submitChatFeedbackBySimilarity(
+                    runId, turnId, testCase, judge, referenceSimilarity, sendReady);
+        } else {
+            runTx.saveDatalabChatFeedback(
+                    turnId,
+                    DatalabChatFeedbackStatus.SKIPPED,
+                    null,
+                    "사용자가 피드백 대상에서 제외함");
+        }
+        runTx.clearAwaitingFeedback(runId);
+        int completed = countCompletedTurns(runId);
+        int total = countTotalCases(runId);
+        if (completed >= total) {
+            boolean anyError = chatTurnRepository.findByRunIdOrderByIdAsc(runId).stream()
+                    .anyMatch(t -> t.getCollectionError() != null);
+            RunStatus finalStatus = anyError ? RunStatus.PARTIAL : RunStatus.COMPLETED;
+            runTx.finalizeRun(runId, finalStatus);
+            collector.closeRun(runId);
+        } else {
+            runBackgroundService.startAutoContinue(runId);
+        }
+        return runProgress(runId, runBackgroundService.isRunning(runId));
+    }
+
+    private JudgeResult judgeResultFromStoredScores(long turnId) {
+        var stored = dimensionScoreRepository.findByChatTurnIdOrderByIdAsc(turnId);
+        var dims = stored.stream()
+                .map(s -> new JudgeResult.DimensionVerdict(
+                        s.getDimensionCode(),
+                        s.getDimensionName(),
+                        s.getScore(),
+                        s.getPassed(),
+                        s.getRationale()))
+                .toList();
+        var avg =
+                dims.stream()
+                        .map(JudgeResult.DimensionVerdict::score)
+                        .filter(s -> s != null)
+                        .mapToInt(Integer::intValue)
+                        .average();
+        Integer overall = avg.isPresent() ? (int) Math.round(avg.getAsDouble()) : null;
+        boolean pass = dims.stream().allMatch(d -> Boolean.TRUE.equals(d.passed()));
+        return new JudgeResult(dims, overall, pass, null);
+    }
+
+    private EvaluationStepResult awaitingFeedbackHoldResult(EvaluationRun run) {
+        int completed = countCompletedTurns(run.getId());
+        int total = countTotalCases(run.getId());
+        return stepResult(
+                false,
+                run.getStatus(),
+                completed,
+                total,
+                null,
+                "AWAIT_FEEDBACK",
+                run.getAwaitingFeedbackTurnId(),
+                false,
+                run.getId(),
+                "답변을 확인한 뒤 피드백 대상을 선택해 주세요.",
+                null,
+                null,
+                null,
+                true,
+                run.getAwaitingFeedbackTurnId());
     }
 
     private EvaluationStepResult finishRun(
@@ -467,6 +701,40 @@ public class EvaluationService {
             Integer overallScore,
             Integer referenceSimilarity,
             Boolean referenceSimilarityPass) {
+        return stepResult(
+                finished,
+                runStatus,
+                completed,
+                total,
+                currentQuestion,
+                phase,
+                turnId,
+                collectionError,
+                runId,
+                message,
+                overallScore,
+                referenceSimilarity,
+                referenceSimilarityPass,
+                false,
+                null);
+    }
+
+    private EvaluationStepResult stepResult(
+            boolean finished,
+            RunStatus runStatus,
+            int completed,
+            int total,
+            String currentQuestion,
+            String phase,
+            Long turnId,
+            boolean collectionError,
+            Long runId,
+            String message,
+            Integer overallScore,
+            Integer referenceSimilarity,
+            Boolean referenceSimilarityPass,
+            boolean awaitingFeedbackSelection,
+            Long awaitingFeedbackTurnId) {
         boolean automation = collector.usesPlaywright();
         boolean headed = collector.isBrowserHeaded();
         boolean sessionOpen = collector.hasActiveBrowser(runId);
@@ -486,7 +754,9 @@ public class EvaluationService {
                 message,
                 overallScore,
                 referenceSimilarity,
-                referenceSimilarityPass);
+                referenceSimilarityPass,
+                awaitingFeedbackSelection,
+                awaitingFeedbackTurnId);
     }
 
     private static Integer referenceSimilarityScore(JudgeResult judge) {
@@ -505,7 +775,122 @@ public class EvaluationService {
                 .orElse(null);
     }
 
-    private EvaluationRun resumeOrCreateRun(Long setId, String title, int totalCases) {
+    /** 참조 유사도가 이 값 **미만**이면 👎·안내 문구 제출 */
+    private static final int CHAT_FEEDBACK_NEGATIVE_SIMILARITY_BELOW = 60;
+    private static final int CHAT_FEEDBACK_POSITIVE_SIMILARITY_MIN = 80;
+
+    private void submitChatFeedbackBySimilarity(
+            Long runId,
+            long turnId,
+            TestCase testCase,
+            JudgeResult judge,
+            Integer referenceSimilarity,
+            boolean feedbackSendButtonReady) {
+        QuestionIntentKind questionIntent =
+                QuestionIntentResolver.resolve(testCase, testCase != null ? testCase.getQuestion() : null);
+
+        if (referenceSimilarity == null) {
+            log.debug("Skip chat feedback for run #{}: reference similarity score missing", runId);
+            runTx.saveDatalabChatFeedback(
+                    turnId,
+                    DatalabChatFeedbackStatus.SKIPPED,
+                    null,
+                    "참조 유사도 점수 없음 — 피드백 미시도");
+            return;
+        }
+        boolean similarityHigh = referenceSimilarity >= CHAT_FEEDBACK_POSITIVE_SIMILARITY_MIN;
+        boolean similarityBelowThreshold = referenceSimilarity < CHAT_FEEDBACK_NEGATIVE_SIMILARITY_BELOW;
+
+        DatalabChatFeedbackPolarity polarity;
+        String feedback;
+        String submitDetailSubmitted;
+        if (similarityHigh) {
+            polarity = DatalabChatFeedbackPolarity.POSITIVE;
+            feedback = DatalabChatFeedbackComposer.forHighSimilarity();
+            submitDetailSubmitted =
+                    "데이터랩 AI 검색 채팅에 👍 선택 후 아래 문구를 보냈습니다. "
+                            + similarityAuditLine(referenceSimilarity);
+            log.info(
+                    "Chat positive feedback for run #{} turn #{} (reference similarity {} >= {})",
+                    runId,
+                    turnId,
+                    referenceSimilarity,
+                    CHAT_FEEDBACK_POSITIVE_SIMILARITY_MIN);
+        } else if (similarityBelowThreshold) {
+            Optional<JudgeResult.DimensionVerdict> verdictOpt = referenceSimilarityVerdict(judge);
+            polarity = DatalabChatFeedbackPolarity.NEGATIVE;
+            feedback = DatalabChatFeedbackComposer.forLowSimilarity(
+                    testCase, questionIntent, verdictOpt.orElse(null));
+            submitDetailSubmitted =
+                    "데이터랩 AI 검색 채팅에 👎 선택 후 아래 문구를 보냈습니다. "
+                            + similarityAuditLine(referenceSimilarity);
+            log.info(
+                    "Chat negative feedback for run #{} turn #{} (reference similarity {} < {})",
+                    runId,
+                    turnId,
+                    referenceSimilarity,
+                    CHAT_FEEDBACK_NEGATIVE_SIMILARITY_BELOW);
+        } else {
+            log.debug(
+                    "Skip chat feedback for run #{}: reference similarity {} (피드백 구간 아님)",
+                    runId,
+                    referenceSimilarity);
+            runTx.saveDatalabChatFeedback(
+                    turnId,
+                    DatalabChatFeedbackStatus.NOT_REQUIRED,
+                    null,
+                    "참조 유사도 "
+                            + referenceSimilarity
+                            + "% ("
+                            + CHAT_FEEDBACK_NEGATIVE_SIMILARITY_BELOW
+                            + "% 이상 "
+                            + CHAT_FEEDBACK_POSITIVE_SIMILARITY_MIN
+                            + "% 미만 — 피드백 미제출)");
+            return;
+        }
+        if (!collector.usesPlaywright()) {
+            runTx.saveDatalabChatFeedback(
+                    turnId,
+                    DatalabChatFeedbackStatus.SKIPPED,
+                    feedback,
+                    "DATALAB 계정 미설정 — MOCK 수집만 수행, 채팅 피드백 미전송");
+            return;
+        }
+        Boolean submitted = polarity == DatalabChatFeedbackPolarity.POSITIVE
+                ? collector.submitPositiveFeedback(runId, feedback, feedbackSendButtonReady)
+                : collector.submitNegativeFeedback(runId, feedback, feedbackSendButtonReady);
+        if (submitted == null) {
+            runTx.saveDatalabChatFeedback(
+                    turnId,
+                    DatalabChatFeedbackStatus.SKIPPED,
+                    feedback,
+                    "활성 브라우저 세션 없음 — 피드백 미전송");
+        } else if (submitted) {
+            runTx.saveDatalabChatFeedback(
+                    turnId, DatalabChatFeedbackStatus.SUBMITTED, feedback, submitDetailSubmitted);
+        } else {
+            runTx.saveDatalabChatFeedback(
+                    turnId,
+                    DatalabChatFeedbackStatus.FAILED,
+                    feedback,
+                    "전송 시도했으나 UI·API에서 완료를 확인하지 못했습니다.");
+        }
+    }
+
+    private static String similarityAuditLine(Integer referenceSimilarity) {
+        if (referenceSimilarity == null) {
+            return "참조 유사도 없음";
+        }
+        return "참조 유사도 " + referenceSimilarity + "%";
+    }
+
+    private static Optional<JudgeResult.DimensionVerdict> referenceSimilarityVerdict(JudgeResult judge) {
+        return judge.dimensions().stream()
+                .filter(d -> OpenAiJudgeService.REFERENCE_SIMILARITY_CODE.equals(d.code()))
+                .findFirst();
+    }
+
+    private EvaluationRun resumeOrCreateRun(Long setId, String title, int totalCases, Boolean datalabChatFeedback) {
         var existing = runRepository.findFirstBySet_IdAndFinishedAtIsNullAndStatusInOrderByStartedAtDesc(
                 setId, IN_PROGRESS_STATUSES);
         if (existing.isPresent()) {
@@ -514,15 +899,16 @@ public class EvaluationService {
                 return run;
             }
         }
-        return persistNewRun(setId, title);
+        return persistNewRun(setId, title, datalabChatFeedback);
     }
 
-    private EvaluationRun persistNewRun(Long setId, String title) {
+    private EvaluationRun persistNewRun(Long setId, String title, Boolean datalabChatFeedback) {
         TestCaseSet set = setRepository.findById(setId).orElseThrow();
         EvaluationRun run = new EvaluationRun();
         run.setSet(set);
         run.setTitle(title != null && !title.isBlank() ? title : set.getName() + " 평가");
         run.setStatus(RunStatus.RUNNING);
+        run.setDatalabChatFeedbackEnabled(datalabChatFeedback == null || datalabChatFeedback);
         return runRepository.save(run);
     }
 
@@ -539,13 +925,15 @@ public class EvaluationService {
         int total = countTotalCases(run.getId());
         boolean inProgress = isRunInProgress(run);
         boolean backgroundActive = runBackgroundService.isRunning(run.getId());
+        boolean workerActive = isWorkerActive(run.getId());
         return new RunListItem(
                 run,
                 completed,
                 total,
                 averageScoresForRun(run.getId()),
                 inProgress,
-                backgroundActive);
+                backgroundActive,
+                workerActive);
     }
 
     private String stepProgressMessage(int completed, int total) {
@@ -572,6 +960,37 @@ public class EvaluationService {
         return turns.stream()
                 .map(t -> new TurnListItem(t, summaries.getOrDefault(t.getId(), TurnScoreSummary.empty())))
                 .toList();
+    }
+
+    public TurnDetailNavigation turnDetailNavigation(Long turnId) {
+        ChatTurn turn =
+                chatTurnRepository.findById(turnId).orElseThrow();
+        List<ChatTurn> ordered;
+        String scopeLabel;
+        if (turn.getRun() != null) {
+            ordered = chatTurnRepository.findByRunIdOrderByIdAsc(turn.getRun().getId());
+            scopeLabel = "Run #" + turn.getRun().getId();
+        } else {
+            ordered = recentTurns();
+            scopeLabel = "최근 질의응답";
+        }
+        if (ordered.isEmpty()) {
+            return TurnDetailNavigation.none();
+        }
+        int index = -1;
+        for (int i = 0; i < ordered.size(); i++) {
+            if (ordered.get(i).getId().equals(turnId)) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0) {
+            return TurnDetailNavigation.none();
+        }
+        Optional<Long> prev = index > 0 ? Optional.of(ordered.get(index - 1).getId()) : Optional.empty();
+        Optional<Long> next =
+                index < ordered.size() - 1 ? Optional.of(ordered.get(index + 1).getId()) : Optional.empty();
+        return new TurnDetailNavigation(prev, next, index + 1, ordered.size(), scopeLabel);
     }
 
     @Transactional
@@ -706,7 +1125,8 @@ public class EvaluationService {
                 .orElse(0);
         DimensionScore similarity = scores.stream()
                 .filter(s -> OpenAiJudgeService.REFERENCE_SIMILARITY_CODE.equals(s.getDimensionCode()))
-                .findFirst()
+                .filter(s -> s.getScore() != null)
+                .reduce((a, b) -> b)
                 .orElse(null);
         Integer simScore = similarity != null ? similarity.getScore() : null;
         Boolean simPass = similarity != null ? similarity.getPassed() : null;
@@ -789,8 +1209,40 @@ public class EvaluationService {
                 true,
                 false,
                 false,
+                false,
                 "실행이 취소되었습니다. 완료된 질문 이력은 유지됩니다.",
-                List.of());
+                List.of(),
+                true,
+                false,
+                null);
+    }
+
+    public void deleteTurn(Long runId, Long turnId) {
+        if (isWorkerActive(runId) || runBackgroundService.isRunning(runId)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT,
+                    "평가가 실행 중일 때는 이력을 삭제할 수 없습니다. 일시 중지·취소 후 다시 시도하세요.");
+        }
+        try {
+            runLocker.withRunLock(
+                    runId,
+                    () -> {
+                        try {
+                            runTx.deleteTurnFromRun(runId, turnId);
+                        } catch (java.util.NoSuchElementException ex) {
+                            throw new org.springframework.web.server.ResponseStatusException(
+                                    org.springframework.http.HttpStatus.NOT_FOUND, "질문 이력을 찾을 수 없습니다.");
+                        }
+                        return null;
+                    });
+        } catch (org.springframework.web.server.ResponseStatusException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR,
+                    "질문 이력 삭제에 실패했습니다.",
+                    ex);
+        }
     }
 
     public void deleteRun(Long runId) {

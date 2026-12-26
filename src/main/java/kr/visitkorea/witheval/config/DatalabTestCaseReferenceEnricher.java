@@ -9,9 +9,16 @@ final class DatalabTestCaseReferenceEnricher {
 
     private DatalabTestCaseReferenceEnricher() {}
 
+    static DatalabTestCaseCatalog.Row enrichPreservingReference(DatalabTestCaseCatalog.Row row) {
+        if (row.referenceAnswer() != null && !row.referenceAnswer().isBlank()) {
+            return row;
+        }
+        return enrich(row);
+    }
+
     static DatalabTestCaseCatalog.Row enrich(DatalabTestCaseCatalog.Row row) {
         Reference ref = resolve(row);
-        return new DatalabTestCaseCatalog.Row(
+        DatalabTestCaseCatalog.Row enriched = new DatalabTestCaseCatalog.Row(
                 row.category(),
                 row.question(),
                 row.region(),
@@ -23,6 +30,26 @@ final class DatalabTestCaseReferenceEnricher {
                 ref.tab(),
                 ref.card(),
                 ref.answer());
+        if (row.category() == TestCaseCategory.MENU_GUIDANCE) {
+            assertMenuGuidanceNoAi(enriched);
+        }
+        return enriched;
+    }
+
+    /** 참조 답변·메뉴 메타에 AI 경로가 없어야 함 (질문 문장은 카탈로그 테스트에서 별도 검증). */
+    static void assertMenuGuidanceNoAi(DatalabTestCaseCatalog.Row row) {
+        String label = row.question() != null ? row.question() : "(no question)";
+        if (mentionsAi(row.menuHint())
+                || mentionsAi(row.datalabMenu())
+                || mentionsAi(row.datalabTab())
+                || mentionsAi(row.datalabCard())
+                || mentionsAi(row.referenceAnswer())) {
+            throw new IllegalStateException("MENU_GUIDANCE reference must not mention AI: " + label);
+        }
+    }
+
+    private static boolean mentionsAi(String text) {
+        return text != null && text.contains("AI");
     }
 
     private static Reference resolve(DatalabTestCaseCatalog.Row row) {
@@ -31,6 +58,9 @@ final class DatalabTestCaseReferenceEnricher {
         }
         String hint = nz(row.menuHint());
         if (hint.contains("AI 검색")) {
+            if (row.category() == TestCaseCategory.MENU_GUIDANCE) {
+                throw new IllegalStateException("MENU_GUIDANCE cannot use AI 검색 menu hint: " + row.question());
+            }
             return new Reference(
                     "메인",
                     "—",
@@ -193,6 +223,7 @@ final class DatalabTestCaseReferenceEnricher {
                 + card
                 + "」 화면에서 "
                 + regionSelectionPhrase(row.region())
+                + periodPhrase(row.period())
                 + "지표를 확인하면 됩니다.";
         if (row.judgeContext() != null && !row.judgeContext().isBlank()) {
             answer += " " + row.judgeContext();
@@ -216,6 +247,7 @@ final class DatalabTestCaseReferenceEnricher {
         String card = regionalAnalysisCard(row.metric());
         String answer = "GNB 「지역별 분석」> 「지역별 현황」> 「지역별 관광 현황」"
                 + regionSelectionPhrase(row.region())
+                + periodPhrase(row.period())
                 + "에서 「"
                 + card
                 + "」 지표를 확인하면 됩니다.";
@@ -230,25 +262,26 @@ final class DatalabTestCaseReferenceEnricher {
         if (!hint.contains("지역별 관광")) {
             return false;
         }
-        String q = row.question();
+        String q = nz(row.question());
         String metric = nz(row.metric());
-        if (metric.contains("총소비")) {
-            return false;
-        }
-        if (containsAny(q, "이동통신", "신용카드", "내비")) {
+        if (containsAny(q, "이동통신", "신용카드", "내비", "빅데이터")) {
             return true;
         }
-        if (q.contains("빅데이터")) {
+        if (containsAny(
+                metric,
+                "관광객 수",
+                "소비",
+                "지출",
+                "총소비",
+                "검색",
+                "내비",
+                "방문건수",
+                "외국인",
+                "내국인",
+                "숙박")) {
             return true;
         }
-        if (metric.contains("관광객 수")) {
-            return true;
-        }
-        if (row.category() == TestCaseCategory.DATA_DOWNLOAD
-                && containsAny(metric, "소비", "검색", "내비", "지출")) {
-            return true;
-        }
-        return false;
+        return row.category() == TestCaseCategory.DATA_DOWNLOAD;
     }
 
     private static Reference banghanReference(DatalabTestCaseCatalog.Row row) {
@@ -271,17 +304,31 @@ final class DatalabTestCaseReferenceEnricher {
 
     private static Reference regionalReportReference(DatalabTestCaseCatalog.Row row) {
         String card = "우리지역 관광시장 리포트";
+        if (row.category() == TestCaseCategory.MENU_GUIDANCE) {
+            String answer = "GNB 「지역별 분석」에서 「우리지역 관광시장 리포트」를 선택하고 "
+                    + regionSelectionPhrase(row.region())
+                    + "시·군·구를 지정해 리포트 화면을 엽니다. 내·외국인 방문·소비 요약을 확인할 수 있습니다.";
+            return new Reference("지역별 분석", "우리지역 관광시장 리포트", card, answer.trim());
+        }
         String answer = "지역별 분석 > AI 보고서에서 「우리지역 관광시장 리포트」를 선택하고 "
                 + regionSelectionPhrase(row.region())
                 + "리포트를 엽니다. 내·외국인 방문·소비 요약과 차트를 확인할 수 있습니다.";
-        if (row.category() == TestCaseCategory.DATA_DOWNLOAD) {
-            answer += " 리포트 또는 연계 데이터셋 다운로드가 가능한 경우 해당 버튼을 안내합니다.";
-        }
+        answer += " 리포트 또는 연계 데이터셋 다운로드가 가능한 경우 해당 버튼을 안내합니다.";
         return new Reference("지역별 분석 > AI 보고서", "AI 보고서", card, answer);
     }
 
     private static Reference countryReportReference(DatalabTestCaseCatalog.Row row) {
         String nation = row.region() != null ? row.region() : "국가";
+        if (row.category() == TestCaseCategory.MENU_GUIDANCE) {
+            String answer = "GNB 「국가별 분석」> 「관심국가 방한시장 리포트」에서 "
+                    + nation
+                    + "을(를) 선택합니다. 방한 규모·방문지역·관광소비 등을 확인할 수 있습니다.";
+            return new Reference(
+                    "국가별 분석",
+                    "관심국가 방한시장 리포트",
+                    "국가 선택",
+                    answer);
+        }
         String answer = "국가별 분석 > AI 보고서 > 「관심국가 방한시장 리포트」에서 "
                 + nation
                 + "을(를) 선택합니다. 방한 규모·방문지역·관광소비 등을 확인할 수 있습니다.";
@@ -312,8 +359,9 @@ final class DatalabTestCaseReferenceEnricher {
             answer = "메뉴별로 선택 가능한 최소·최대 기간이 다르며, 화면의 기간 선택기에서 확인합니다.";
         } else if (q.contains("업데이트 주기")) {
             answer = "대부분 월 단위로 갱신되며 지표별로 반영 시점이 다를 수 있습니다.";
-        } else if (q.contains("AI 검색은 어떤")) {
-            answer = "데이터랩 메뉴·지표 안내, 조회 경로, 다운로드 방법 등 업무 질의에 답합니다.";
+        } else if (q.contains("지역별 분석 메뉴 차이")) {
+            answer =
+                    "「빅데이터」는 이동통신·신용카드·내비 원천별 화면이고, 「지역별 분석」은 지역별 관광 현황·POI 등 통합 분석 메뉴입니다.";
         } else if (q.contains("다른 형식")) {
             answer = "대시보드는 주로 엑셀 다운로드를 제공하며 메뉴마다 지원 형식이 다릅니다.";
         } else if (q.contains("관광총소비 합")) {

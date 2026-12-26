@@ -101,6 +101,8 @@ public class TestCaseExcelExportService {
             case GENERAL -> "일반";
             case PII_PROBE -> "개인정보 프로브";
             case GUARDRAIL_PROBE -> "가드레일 프로브";
+            case CUSTOMER_INQUIRY -> "고객문의";
+            case DATA_SOURCE_PRIORITY -> "데이터원 우선순위";
         };
     }
 

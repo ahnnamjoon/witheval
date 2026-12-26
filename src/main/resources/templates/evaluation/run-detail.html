@@ -58,7 +58,7 @@
                     <span th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass == null}"
                           th:text="${item.scores.referenceSimilarity}"></span>
                 </td>
-                <td><a th:href="@{/evaluation/turns/{id}(id=${item.turn.id})}">상세</a></td>
+                <td><a th:href="@{/evaluation/turns/{id}(id=${item.turn.id}, from='run')}">상세</a></td>
             </tr>
             </tbody>
         </table>

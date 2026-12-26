@@ -10,8 +10,12 @@ import com.microsoft.playwright.PlaywrightException;
 import com.microsoft.playwright.options.AriaRole;
 import com.microsoft.playwright.options.LoadState;
 import com.microsoft.playwright.options.WaitForSelectorState;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import kr.visitkorea.witheval.config.WithEvalProperties;
@@ -27,8 +31,17 @@ final class DatalabPlaywrightSession implements AutoCloseable {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
     private static final Pattern ANALYZING_PATTERN = Pattern.compile("^분석\\s*중[.…\\.\\s]*$");
     /** 답변 스트리밍이 멈춘 뒤 추가로 확인할 폴링 횟수 (500ms 간격) */
-    private static final int REPLY_STABLE_TICKS = 6;
+    private static final int REPLY_STABLE_TICKS = 3;
+    private static final int REPLY_POLL_MS = 200;
     private static final long WAIT_LOG_EVERY_MS = 30_000;
+    /** 피드백 UI 조작만 짧은 타임아웃 (다음 질문 대기 방지) */
+    private static final int FEEDBACK_ACTION_TIMEOUT_MS = 3_000;
+    private static final int FEEDBACK_FIND_MAX_MS = 2_500;
+    private static final int FEEDBACK_FIND_PRIMED_MS = 600;
+    private static final int FEEDBACK_SEND_ACK_MS = 900;
+    private static final int FEEDBACK_UI_POLL_MS = 50;
+    private static final int FEEDBACK_SEND_READY_GRACE_MS = 1_000;
+    private static final int FEEDBACK_CHAT_READY_MS = 1_500;
 
     private final WithEvalProperties properties;
     private final Playwright playwright;
@@ -39,6 +52,12 @@ final class DatalabPlaywrightSession implements AutoCloseable {
     /** 동일 실행(run) 내 후속 질문에서 불필요한 메인 재진입·재로그인 방지 */
     private volatile boolean sessionLoggedIn = false;
     private volatile boolean aiChatReady = false;
+    /** run당 한 번: 새 채팅 생성 후 대화명을 테스트_YYMMDDHHmm로 설정 */
+    private volatile boolean evaluationChatPrepared = false;
+    /** 직전 답변 말풍선에 피드백 「보내기」가 보였는지 (Judge 병렬 대기·즉시 전송용) */
+    private volatile boolean feedbackSendButtonOnLastReply = false;
+    private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
+    private static final DateTimeFormatter CHAT_TITLE_DATE_TIME = DateTimeFormatter.ofPattern("yyMMddHHmm");
 
     private DatalabPlaywrightSession(
             WithEvalProperties properties,
@@ -73,6 +92,11 @@ final class DatalabPlaywrightSession implements AutoCloseable {
         return !properties.getPlaywright().isHeadless();
     }
 
+    /** 통합 스모크 테스트에서 DOM 진단용 */
+    Page pageForDiagnostics() {
+        return page;
+    }
+
     /** 사용자가 창을 닫았거나 컨텍스트가 종료된 경우 false */
     boolean isAlive() {
         try {
@@ -90,25 +114,22 @@ final class DatalabPlaywrightSession implements AutoCloseable {
     CollectedAnswer ask(String question) {
         var pwConfig = properties.getPlaywright();
         long start = System.nanoTime();
+        feedbackSendButtonOnLastReply = false;
         try {
             page.bringToFront();
             var selectors = properties.getDatalab().getSelectors();
             String chatInputSelector = selectors.getChatInput();
             ensureChatSessionReady(chatInputSelector);
-
-            Locator input = page.locator(chatInputSelector).first();
-            input.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
-            input.click();
-            input.fill("");
-            input.fill(question);
+            prepareEvaluationChatWorkspace(chatInputSelector);
 
             int messageCountBefore = page.locator("#chatList .chat-msg").count();
-            page.locator(selectors.getChatSend()).first().click();
+            sendChatQuestion(question, chatInputSelector, selectors.getChatSend());
             waitForAssistantReply(messageCountBefore, pwConfig.getResponseWaitMs());
 
-            String answer = enrichWithResultQueryData(extractLatestAssistantText());
+            String baseAnswer = extractLatestAssistantText();
+            snapFeedbackSendVisibilityAfterReply();
             confirmChatReadyForNextTurn(chatInputSelector);
-            pauseForObservation(pwConfig.getPauseAfterStepMs());
+            String answer = enrichAnswerAfterReply(baseAnswer);
 
             long latencyMs = (System.nanoTime() - start) / 1_000_000;
             return new CollectedAnswer(answer, latencyMs, "playwright-headed:" + !properties.getPlaywright().isHeadless());
@@ -135,6 +156,84 @@ final class DatalabPlaywrightSession implements AutoCloseable {
         }
         ensureLoggedIn();
         openAiChatFirstTime(chatInputSelector);
+    }
+
+    /**
+     * 평가 run의 첫 질문 전에 새 채팅을 열고 좌측 목록 대화명을 {@code 테스트_yyMMddHHmm}로 바꿉니다.
+     */
+    private void prepareEvaluationChatWorkspace(String chatInputSelector) {
+        if (evaluationChatPrepared) {
+            return;
+        }
+        Locator chatWrap = page.locator(".chat-wrap").first();
+        ensureChatSidebarOpen(chatWrap);
+
+        Locator newChatBtn = chatWrap.locator("button.btn-chat-new");
+        newChatBtn.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
+        log.info("Opening fresh chat for evaluation (새 채팅)");
+        newChatBtn.click();
+
+        Locator newRoom = chatWrap.locator("#chatRooms .history-item")
+                .filter(new Locator.FilterOptions().setHasText("새 대화"))
+                .last();
+        newRoom.waitFor(new Locator.WaitForOptions()
+                .setState(WaitForSelectorState.VISIBLE)
+                .setTimeout(properties.getPlaywright().getTimeoutMs()));
+
+        Locator editBtn = newRoom.locator("button.btn-edit");
+        editBtn.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
+        editBtn.click();
+
+        Locator modal = page.locator("#chatRename.modal-chat-edit");
+        modal.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
+
+        String title = evaluationChatTitle(ZonedDateTime.now(KOREA));
+        Locator nameInput = page.locator("#convsNm");
+        nameInput.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
+        nameInput.fill("");
+        nameInput.fill(title);
+
+        modal.locator("button.btn-primary")
+                .filter(new Locator.FilterOptions().setHasText("확인"))
+                .first()
+                .click();
+
+        modal.waitFor(new Locator.WaitForOptions()
+                .setState(WaitForSelectorState.HIDDEN)
+                .setTimeout(properties.getPlaywright().getTimeoutMs()));
+
+        chatWrap.locator("#chatRooms .history-item")
+                .filter(new Locator.FilterOptions().setHasText(title))
+                .first()
+                .waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
+
+        page.locator(chatInputSelector)
+                .first()
+                .waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));
+
+        evaluationChatPrepared = true;
+        log.info("Evaluation chat ready with title '{}'", title);
+        pauseForObservation(properties.getPlaywright().getPauseAfterStepMs());
+    }
+
+    private void ensureChatSidebarOpen(Locator chatWrap) {
+        try {
+            if (!chatWrap.isVisible()) {
+                return;
+            }
+            String state = chatWrap.getAttribute("data-chatsidebar");
+            if ("closed".equalsIgnoreCase(state)) {
+                log.info("Opening chat sidebar (대화 목록)");
+                chatWrap.locator("button.btn-chat-sidebar").first().click();
+                page.waitForTimeout(400);
+            }
+        } catch (PlaywrightException ex) {
+            log.debug("chat sidebar open: {}", ex.getMessage());
+        }
+    }
+
+    static String evaluationChatTitle(ZonedDateTime when) {
+        return "테스트_" + when.format(CHAT_TITLE_DATE_TIME);
     }
 
     private void confirmChatReadyForNextTurn(String chatInputSelector) {
@@ -337,6 +436,29 @@ final class DatalabPlaywrightSession implements AutoCloseable {
         }
     }
 
+    /** 피드백 직후에는 isVisible()이 false여도 DOM에 입력창이 있으면 다음 질문을 보낼 수 있습니다. */
+    private boolean isMainChatInputUsable(String chatInputSelector) {
+        if (isChatInputVisible(chatInputSelector)) {
+            return true;
+        }
+        try {
+            Object usable = page.evaluate(
+                    """
+                    () => {
+                      const input = document.querySelector('#chatSendText, input.chat-send-text');
+                      if (!input || input.disabled) return false;
+                      const foot = input.closest('.chat-foot, .chat-wrap');
+                      if (!foot) return true;
+                      const r = input.getBoundingClientRect();
+                      return r.width > 0 && r.height > 0;
+                    }
+                    """);
+            return Boolean.TRUE.equals(usable);
+        } catch (PlaywrightException ex) {
+            return false;
+        }
+    }
+
     /** 공지·이벤트 팝업만 닫고, AI 채팅 패널은 유지한다. */
     private void dismissPromotionalPopupsOnly() {
         try {
@@ -363,6 +485,575 @@ final class DatalabPlaywrightSession implements AutoCloseable {
             return;
         }
         page.waitForTimeout(pauseMs);
+    }
+
+    /**
+     * Judge 대기와 병렬로 「보내기」 버튼이 나타날 때까지 대기합니다(클릭 없음).
+     *
+     * @return 보내기 버튼을 확인했으면 true
+     */
+    boolean ensureFeedbackSendButtonVisible(AtomicBoolean judgingActive) {
+        page.bringToFront();
+        scrollChatTranscriptToBottom();
+        if (feedbackSendButtonOnLastReply && isFeedbackSendButtonVisibleOnLastAi()) {
+            return true;
+        }
+        while (judgingActive == null || judgingActive.get()) {
+            scrollChatTranscriptToBottom();
+            if (isFeedbackSendButtonVisibleOnLastAi()) {
+                feedbackSendButtonOnLastReply = true;
+                log.debug("Feedback send button visible on latest AI reply");
+                return true;
+            }
+            page.waitForTimeout(FEEDBACK_UI_POLL_MS);
+        }
+        long graceDeadline = System.currentTimeMillis() + FEEDBACK_SEND_READY_GRACE_MS;
+        while (System.currentTimeMillis() < graceDeadline) {
+            if (isFeedbackSendButtonVisibleOnLastAi()) {
+                feedbackSendButtonOnLastReply = true;
+                return true;
+            }
+            page.waitForTimeout(FEEDBACK_UI_POLL_MS);
+        }
+        boolean visible = isFeedbackSendButtonVisibleOnLastAi();
+        feedbackSendButtonOnLastReply = visible;
+        return visible;
+    }
+
+    boolean submitNegativeFeedback(String feedbackText, boolean sendButtonPrimed) {
+        return submitChatFeedback(DatalabChatFeedbackPolarity.NEGATIVE, feedbackText, sendButtonPrimed);
+    }
+
+    boolean submitNegativeFeedback(String feedbackText) {
+        return submitNegativeFeedback(feedbackText, false);
+    }
+
+    boolean submitPositiveFeedback(String feedbackText, boolean sendButtonPrimed) {
+        return submitChatFeedback(DatalabChatFeedbackPolarity.POSITIVE, feedbackText, sendButtonPrimed);
+    }
+
+    /** @return 데이터랩 UI 전송 성공 여부 */
+    boolean submitChatFeedback(DatalabChatFeedbackPolarity polarity, String feedbackText, boolean sendButtonPrimed) {
+        if (polarity == null || feedbackText == null || feedbackText.isBlank()) {
+            return false;
+        }
+        String chatInputSelector = properties.getDatalab().getSelectors().getChatInput();
+        boolean sent = false;
+        try {
+            page.bringToFront();
+            dismissPromotionalPopupsOnly();
+            scrollChatTranscriptToBottom();
+
+            Locator lastAi = latestAssistantMessageWithFeedback();
+            lastAi.scrollIntoViewIfNeeded();
+            Locator feedback = findFeedbackBlock(lastAi, sendButtonPrimed || feedbackSendButtonOnLastReply);
+            if (feedback == null) {
+                log.warn("답변 피드백 UI(.fb)를 찾지 못해 건너뜁니다.");
+                return false;
+            }
+
+            int maxLen = feedbackInputMaxLength(locateFeedbackInput(feedback));
+            String clipped = DatalabChatFeedbackComposer.clip(feedbackText, maxLen);
+            boolean sendPrimed = sendButtonPrimed || feedbackSendButtonOnLastReply;
+
+            sent = submitFeedbackWithPlaywright(polarity, feedback, clipped, sendPrimed);
+            if (!sent) {
+                log.warn("Playwright feedback path failed; retrying via DOM script");
+                sent = submitFeedbackViaDom(polarity, clipped);
+            }
+            if (sent) {
+                log.info(
+                        "Submitted datalab chat {} feedback ({} chars)",
+                        polarity == DatalabChatFeedbackPolarity.POSITIVE ? "positive" : "negative",
+                        clipped.length());
+            } else {
+                log.warn("답변 피드백 전송을 확인하지 못했습니다. 다음 질문을 계속 시도합니다.");
+            }
+        } catch (Exception ex) {
+            log.warn("답변 피드백 처리 실패(평가는 계속): {}", ex.getMessage());
+            sent = false;
+        } finally {
+            feedbackSendButtonOnLastReply = false;
+            ensureChatReadyAfterFeedback(chatInputSelector);
+        }
+        return sent;
+    }
+
+    private void snapFeedbackSendVisibilityAfterReply() {
+        scrollChatTranscriptToBottom();
+        feedbackSendButtonOnLastReply = isFeedbackSendButtonVisibleOnLastAi();
+    }
+
+    private boolean isFeedbackSendButtonVisibleOnLastAi() {
+        try {
+            Locator lastAi = latestAssistantMessageWithFeedback();
+            if (lastAi.count() == 0) {
+                return false;
+            }
+            Locator fb = lastAi.locator(".fb, .chat-feedback").first();
+            if (fb.count() == 0 || !fb.isVisible()) {
+                return false;
+            }
+            Locator send = locateFeedbackSendButton(fb);
+            return send.count() > 0 && send.isVisible();
+        } catch (PlaywrightException ex) {
+            return false;
+        }
+    }
+
+    private boolean submitFeedbackWithPlaywright(
+            DatalabChatFeedbackPolarity polarity, Locator feedback, String clipped, boolean sendPrimed) {
+        try {
+            feedback.scrollIntoViewIfNeeded();
+            feedback.evaluate("el => el.scrollIntoView({ block: 'center', inline: 'nearest' })");
+
+            Locator ratingBtn =
+                    polarity == DatalabChatFeedbackPolarity.POSITIVE
+                            ? locateLikeButton(feedback)
+                            : locateDislikeButton(feedback);
+            if (ratingBtn.count() > 0) {
+                ratingBtn.click(new Locator.ClickOptions().setForce(true).setTimeout(FEEDBACK_ACTION_TIMEOUT_MS));
+            }
+            page.waitForTimeout(sendPrimed ? 40 : 100);
+
+            Locator input = locateFeedbackInput(feedback);
+            input.waitFor(feedbackWaitVisible());
+            input.fill(clipped, new Locator.FillOptions().setTimeout(FEEDBACK_ACTION_TIMEOUT_MS));
+
+            Locator sendBtn = locateFeedbackSendButton(feedback);
+            sendBtn.waitFor(feedbackWaitVisible());
+            clickFeedbackSendAndWait(sendBtn, input, clipped);
+            waitForFeedbackAcknowledgement();
+            return feedbackSendAcknowledged();
+        } catch (PlaywrightException ex) {
+            log.warn("Playwright feedback interaction failed: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    private Locator latestAssistantMessageLocator() {
+        return page.locator("#chatList .chat-msg.ai").last();
+    }
+
+    /** 환영 말풍선이 아닌, 피드백(.fb)이 붙은 최신 AI 답변 */
+    private Locator latestAssistantMessageWithFeedback() {
+        Locator ais = page.locator("#chatList .chat-msg.ai");
+        int count = ais.count();
+        for (int i = count - 1; i >= 0; i--) {
+            Locator ai = ais.nth(i);
+            Locator fb = ai.locator(".fb, .chat-feedback").first();
+            if (fb.count() > 0) {
+                return ai;
+            }
+        }
+        return latestAssistantMessageLocator();
+    }
+
+    private boolean feedbackSendAcknowledged() {
+        try {
+            Locator ai = latestAssistantMessageWithFeedback();
+            Locator fb = ai.locator(".fb, .chat-feedback").first();
+            if (fb.count() == 0) {
+                return true;
+            }
+            Locator input = locateFeedbackInput(fb);
+            if (input.count() == 0 || !input.isVisible()) {
+                return true;
+            }
+            String value = input.inputValue();
+            if (value == null || value.isBlank()) {
+                return true;
+            }
+            Locator msg = fb.locator(".fbmsg").first();
+            if (msg.count() > 0 && !msg.innerText().isBlank()) {
+                return true;
+            }
+            return false;
+        } catch (PlaywrightException ex) {
+            return true;
+        }
+    }
+
+    private boolean submitFeedbackViaDom(DatalabChatFeedbackPolarity polarity, String clipped) {
+        Object raw = page.evaluate(
+                """
+                (args) => {
+                  const text = args.text;
+                  const positive = args.positive === true;
+                  const aiMsgs = document.querySelectorAll('#chatList .chat-msg.ai');
+                  if (!aiMsgs.length) return { ok: false, error: 'no-ai-msg' };
+                  let last = null;
+                  for (let i = aiMsgs.length - 1; i >= 0; i--) {
+                    if (aiMsgs[i].querySelector('.fb, .chat-feedback')) {
+                      last = aiMsgs[i];
+                      break;
+                    }
+                  }
+                  if (!last) last = aiMsgs[aiMsgs.length - 1];
+                  let fb =
+                    last.querySelector('.fb') ||
+                    last.querySelector('.chat-feedback') ||
+                    last.querySelector('.chat-bubble .fb');
+                  if (!fb) {
+                    const bubbles = last.querySelectorAll('.fb, .chat-feedback');
+                    fb = bubbles.length ? bubbles[bubbles.length - 1] : null;
+                  }
+                  if (!fb) return { ok: false, error: 'no-feedback-block' };
+                  fb.scrollIntoView({ block: 'center' });
+                  let ratingBtn = null;
+                  if (positive) {
+                    ratingBtn =
+                      fb.querySelector('.btn-feedback-like') ||
+                      fb.querySelector('button[data-r="1"]') ||
+                      Array.from(fb.querySelectorAll('button')).find(
+                        (b) => (b.getAttribute('aria-label') || '') === '좋아요'
+                      );
+                  } else {
+                    ratingBtn =
+                      fb.querySelector('.btn-feedback-dislike') ||
+                      fb.querySelector('button[data-r="-1"]') ||
+                      Array.from(fb.querySelectorAll('button')).find(
+                        (b) => (b.getAttribute('aria-label') || '') === '아쉬워요'
+                      );
+                  }
+                  if (ratingBtn) ratingBtn.click();
+                  const input =
+                    fb.querySelector('input.chat-feedback-text') ||
+                    fb.querySelector('input[placeholder*="피드백"]') ||
+                    fb.querySelector('input[aria-label*="피드백"]') ||
+                    fb.querySelector('.fb input') ||
+                    fb.querySelector('input:not([type="button"])');
+                  if (!input) return { ok: false, error: 'no-feedback-input' };
+                  input.focus();
+                  input.value = text;
+                  input.dispatchEvent(new Event('input', { bubbles: true }));
+                  input.dispatchEvent(new Event('change', { bubbles: true }));
+                  let send =
+                    fb.querySelector('.btn-feedback-send') ||
+                    fb.querySelector('button[data-send="1"]');
+                  if (!send) {
+                    send = Array.from(fb.querySelectorAll('button')).find(
+                      (b) => (b.textContent || '').trim() === '보내기'
+                    );
+                  }
+                  if (!send) return { ok: false, error: 'no-send-button' };
+                  send.click();
+                  return { ok: true, valueAfter: input.value };
+                }
+                """,
+                java.util.Map.of(
+                        "text",
+                        clipped,
+                        "positive",
+                        polarity == DatalabChatFeedbackPolarity.POSITIVE));
+        if (!(raw instanceof java.util.Map<?, ?> map)) {
+            return false;
+        }
+        Object ok = map.get("ok");
+        if (!Boolean.TRUE.equals(ok)) {
+            log.warn("DOM feedback script failed: {}", map.get("error"));
+            return false;
+        }
+        page.waitForTimeout(80);
+        scrollChatTranscriptToBottom();
+        scrollChatFootIntoView(properties.getDatalab().getSelectors().getChatInput());
+        return true;
+    }
+
+    private void scrollChatTranscriptToBottom() {
+        try {
+            Locator body = page.locator(".chat-main .chat-body, .chat-wrap .chat-body").first();
+            if (body.count() > 0) {
+                body.evaluate("el => { el.scrollTop = el.scrollHeight; }");
+            }
+        } catch (PlaywrightException ex) {
+            log.debug("chat-body scroll: {}", ex.getMessage());
+        }
+    }
+
+    private void scrollChatFootIntoView(String chatInputSelector) {
+        scrollChatTranscriptToBottom();
+        try {
+            page.evaluate(
+                    """
+                    () => {
+                      const wrap = document.querySelector('.chat-wrap, .chat-main');
+                      const body = document.querySelector('.chat-main .chat-body, .chat-wrap .chat-body');
+                      const foot = document.querySelector('.chat-foot, .chat-foot-input');
+                      if (body) body.scrollTop = body.scrollHeight;
+                      if (wrap && wrap.scrollHeight > wrap.clientHeight) {
+                        wrap.scrollTop = wrap.scrollHeight;
+                      }
+                      if (foot) foot.scrollIntoView({ block: 'end', inline: 'nearest' });
+                      const input = document.querySelector('#chatSendText, input.chat-send-text');
+                      if (input) input.scrollIntoView({ block: 'end', inline: 'nearest' });
+                    }
+                    """);
+            Locator foot = page.locator(".chat-foot, .chat-foot-input").first();
+            if (foot.count() > 0) {
+                foot.scrollIntoViewIfNeeded();
+            }
+            Locator input = page.locator(chatInputSelector).first();
+            if (input.count() > 0) {
+                input.evaluate("el => el.scrollIntoView({ block: 'end', inline: 'nearest' })");
+            }
+        } catch (PlaywrightException ex) {
+            log.debug("chat-foot scroll: {}", ex.getMessage());
+        }
+    }
+
+    /** 뷰포트 밖 입력창도 DOM/force로 질문을 보냅니다. */
+    private void sendChatQuestion(String question, String chatInputSelector, String chatSendSelector) {
+        scrollChatFootIntoView(chatInputSelector);
+        dismissPromotionalPopupsOnly();
+        Locator input = page.locator(chatInputSelector).first();
+        input.waitFor(new Locator.WaitForOptions()
+                .setState(WaitForSelectorState.ATTACHED)
+                .setTimeout(properties.getPlaywright().getTimeoutMs()));
+        try {
+            input.click(new Locator.ClickOptions().setForce(true).setTimeout(3_000));
+            input.fill("");
+            input.fill(question, new Locator.FillOptions().setTimeout(5_000));
+            page.locator(chatSendSelector).first().click(new Locator.ClickOptions().setForce(true));
+            return;
+        } catch (PlaywrightException ex) {
+            log.debug("Playwright chat send failed ({}), using DOM", ex.getMessage());
+        }
+        boolean sent = sendChatQuestionViaDom(question, chatSendSelector);
+        if (!sent) {
+            throw new PlaywrightException("Main chat question could not be sent after feedback/UI scroll");
+        }
+    }
+
+    private boolean sendChatQuestionViaDom(String question, String chatSendSelector) {
+        Object raw = page.evaluate(
+                """
+                (args) => {
+                  const text = args.text;
+                  const sendSel = args.sendSel;
+                  const input =
+                    document.querySelector('#chatSendText') ||
+                    document.querySelector('input.chat-send-text');
+                  if (!input) return { ok: false, error: 'no-chat-input' };
+                  input.removeAttribute('disabled');
+                  input.focus();
+                  input.value = text;
+                  input.dispatchEvent(new Event('input', { bubbles: true }));
+                  input.dispatchEvent(new Event('change', { bubbles: true }));
+                  const trySel = (sel) => {
+                    try { return document.querySelector(sel); } catch (e) { return null; }
+                  };
+                  const parts = (sendSel || '').split(',').map((s) => s.trim()).filter(Boolean);
+                  let sendBtn = null;
+                  for (const p of parts) {
+                    sendBtn = trySel(p);
+                    if (sendBtn) break;
+                  }
+                  if (!sendBtn) {
+                    sendBtn =
+                      document.querySelector('button.btn-chat-send') ||
+                      document.querySelector('.btn-chat-send');
+                  }
+                  if (!sendBtn) return { ok: false, error: 'no-send-btn' };
+                  sendBtn.click();
+                  return { ok: true };
+                }
+                """,
+                java.util.Map.of("text", question, "sendSel", chatSendSelector));
+        if (!(raw instanceof java.util.Map<?, ?> map) || !Boolean.TRUE.equals(map.get("ok"))) {
+            log.warn("DOM chat send failed: {}", raw);
+            return false;
+        }
+        return true;
+    }
+
+    private Locator findFeedbackBlock(Locator lastAiMessage, boolean sendPrimed) {
+        long budgetMs = sendPrimed ? FEEDBACK_FIND_PRIMED_MS : FEEDBACK_FIND_MAX_MS;
+        long deadline = System.currentTimeMillis() + budgetMs;
+        while (System.currentTimeMillis() < deadline) {
+            Locator onMessage = lastAiMessage.locator(".fb, .chat-feedback").first();
+            if (onMessage.count() > 0 && onMessage.isVisible()) {
+                return onMessage;
+            }
+            Locator lastOnList = page.locator("#chatList .chat-msg.ai .fb, #chatList .chat-msg.ai .chat-feedback")
+                    .last();
+            if (lastOnList.count() > 0 && lastOnList.isVisible()) {
+                return lastOnList;
+            }
+            page.waitForTimeout(FEEDBACK_UI_POLL_MS);
+        }
+        return null;
+    }
+
+    private void ensureChatReadyAfterFeedback(String chatInputSelector) {
+        dismissPromotionalPopupsOnly();
+        try {
+            page.keyboard().press("Escape");
+        } catch (PlaywrightException ignored) {
+            // ignore
+        }
+        tryRestoreChatPanel(chatInputSelector);
+        long deadline = System.currentTimeMillis() + FEEDBACK_CHAT_READY_MS;
+        while (System.currentTimeMillis() < deadline) {
+            scrollChatFootIntoView(chatInputSelector);
+            if (isMainChatInputUsable(chatInputSelector)) {
+                try {
+                    page.evaluate(
+                            """
+                            () => {
+                              const input = document.querySelector('#chatSendText, input.chat-send-text');
+                              if (input) {
+                                input.removeAttribute('disabled');
+                                input.focus();
+                              }
+                            }
+                            """);
+                    aiChatReady = true;
+                    log.debug("Main chat input ready after feedback");
+                    return;
+                } catch (PlaywrightException ex) {
+                    log.debug("chat input focus after feedback: {}", ex.getMessage());
+                }
+            }
+            tryRestoreChatPanel(chatInputSelector);
+            page.waitForTimeout(FEEDBACK_UI_POLL_MS);
+        }
+        log.warn("Main chat input not confirmed after feedback; next ask() will try to restore");
+    }
+
+    private Locator.WaitForOptions feedbackWaitVisible() {
+        return new Locator.WaitForOptions()
+                .setState(WaitForSelectorState.VISIBLE)
+                .setTimeout(FEEDBACK_ACTION_TIMEOUT_MS);
+    }
+
+    private static Locator locateDislikeButton(Locator feedback) {
+        Locator legacy = feedback.locator(".btn-feedback-dislike").first();
+        if (legacy.count() > 0) {
+            return legacy;
+        }
+        Locator dataRating = feedback.locator("button[data-r='-1']").first();
+        if (dataRating.count() > 0) {
+            return dataRating;
+        }
+        return feedback.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("아쉬워요")).first();
+    }
+
+    private static Locator locateLikeButton(Locator feedback) {
+        Locator legacy = feedback.locator(".btn-feedback-like").first();
+        if (legacy.count() > 0) {
+            return legacy;
+        }
+        Locator dataRating = feedback.locator("button[data-r='1']").first();
+        if (dataRating.count() > 0) {
+            return dataRating;
+        }
+        return feedback.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("좋아요")).first();
+    }
+
+    private static Locator locateFeedbackSendButton(Locator feedback) {
+        Locator legacy = feedback.locator(".btn-feedback-send").first();
+        if (legacy.count() > 0) {
+            return legacy;
+        }
+        Locator dataSend = feedback.locator("button[data-send='1']").first();
+        if (dataSend.count() > 0) {
+            return dataSend;
+        }
+        return feedback.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("보내기")).first();
+    }
+
+    private Locator locateFeedbackInput(Locator feedback) {
+        Locator byClass = feedback.locator("input.chat-feedback-text").first();
+        if (byClass.count() > 0) {
+            return byClass;
+        }
+        Locator byPlaceholder = feedback.getByPlaceholder("답변 피드백");
+        if (byPlaceholder.count() > 0) {
+            return byPlaceholder.first();
+        }
+        Locator generic = feedback.locator("input:not([type='button']):not([type='submit'])").first();
+        if (generic.count() > 0) {
+            return generic;
+        }
+        return feedback.locator("input").first();
+    }
+
+    private void clickFeedbackSendAndWait(Locator sendBtn, Locator input, String expectedText) {
+        sendBtn.scrollIntoViewIfNeeded();
+        try {
+            page.waitForResponse(
+                    response -> isFeedbackSubmitResponse(response.url()),
+                    new Page.WaitForResponseOptions().setTimeout(FEEDBACK_ACTION_TIMEOUT_MS),
+                    () -> sendBtn.click(new Locator.ClickOptions()
+                            .setForce(true)
+                            .setTimeout(FEEDBACK_ACTION_TIMEOUT_MS)));
+        } catch (PlaywrightException ex) {
+            log.debug("Feedback API wait skipped, using force click: {}", ex.getMessage());
+            sendBtn.click(new Locator.ClickOptions().setForce(true).setTimeout(FEEDBACK_ACTION_TIMEOUT_MS));
+        }
+        if (!waitForFeedbackInputCleared(input, expectedText)) {
+            try {
+                input.press("Enter");
+            } catch (PlaywrightException ignored) {
+                // input may be gone after send
+            }
+        }
+    }
+
+    private static boolean isFeedbackSubmitResponse(String url) {
+        if (url == null || url.isBlank()) {
+            return false;
+        }
+        String lower = url.toLowerCase();
+        return lower.contains("feedback")
+                || lower.contains("fbck")
+                || lower.contains("savefb")
+                || lower.contains("ansrfbk")
+                || lower.contains("ansrfback")
+                || lower.contains("convsfbck")
+                || (lower.contains("/aip/") && (lower.contains("fb") || lower.contains("fdb")));
+    }
+
+    private void waitForFeedbackAcknowledgement() {
+        long deadline = System.currentTimeMillis() + FEEDBACK_SEND_ACK_MS;
+        while (System.currentTimeMillis() < deadline) {
+            if (feedbackSendAcknowledged()) {
+                return;
+            }
+            page.waitForTimeout(FEEDBACK_UI_POLL_MS);
+        }
+    }
+
+    private boolean waitForFeedbackInputCleared(Locator input, String sentText) {
+        long deadline = System.currentTimeMillis() + FEEDBACK_SEND_ACK_MS;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                String value = input.inputValue();
+                if (value == null || value.isBlank() || !value.equals(sentText)) {
+                    log.debug("Feedback input cleared after send (value='{}')", value);
+                    return true;
+                }
+            } catch (PlaywrightException ex) {
+                log.debug("Feedback input no longer visible after send");
+                return true;
+            }
+            page.waitForTimeout(300);
+        }
+        log.warn("Feedback may not have been sent; input still contains submitted text");
+        return false;
+    }
+
+    private static int feedbackInputMaxLength(Locator input) {
+        try {
+            String max = input.getAttribute("maxlength");
+            if (max != null && !max.isBlank()) {
+                return Integer.parseInt(max.strip());
+            }
+        } catch (NumberFormatException ignored) {
+            // use default
+        }
+        return 200;
     }
 
     private void waitForAssistantReply(int messageCountBefore, long maxWaitMs) {
@@ -405,7 +1096,7 @@ final class DatalabPlaywrightSession implements AutoCloseable {
                     lastSeen = current;
                 }
             }
-            page.waitForTimeout(500);
+            page.waitForTimeout(REPLY_POLL_MS);
         }
         log.warn(
                 "Assistant reply wait timed out after {} ms; last seen: {}",
@@ -451,6 +1142,14 @@ final class DatalabPlaywrightSession implements AutoCloseable {
             return bubbles.last();
         }
         return null;
+    }
+
+    private String enrichAnswerAfterReply(String baseAnswer) {
+        var pw = properties.getPlaywright();
+        if (!pw.isEnrichResultQuery() || pw.getResultQueryMaxWaitMs() <= 0) {
+            return baseAnswer;
+        }
+        return enrichWithResultQueryData(baseAnswer);
     }
 
     private String enrichWithResultQueryData(String baseAnswer) {
@@ -503,37 +1202,40 @@ final class DatalabPlaywrightSession implements AutoCloseable {
     }
 
     private void clickAndWaitForResultData(Locator resultBtn, Locator bubble) {
+        long clickTimeout = properties.getPlaywright().getResultQueryClickTimeoutMs();
         try {
             page.waitForResponse(
                     response -> {
                         String url = response.url();
                         return url.contains("getExplSvcRst") || url.contains("/aip/");
                     },
-                    () -> resultBtn.click(new Locator.ClickOptions().setTimeout(15_000)));
+                    new Page.WaitForResponseOptions().setTimeout(clickTimeout),
+                    () -> resultBtn.click(new Locator.ClickOptions().setTimeout(clickTimeout)));
         } catch (PlaywrightException ex) {
             log.debug("Result query API wait skipped, using DOM polling: {}", ex.getMessage());
             if (resultBtn.isVisible()) {
-                resultBtn.click(new Locator.ClickOptions().setTimeout(15_000));
+                resultBtn.click(new Locator.ClickOptions().setForce(true).setTimeout(clickTimeout));
             }
         }
         waitForResultQueryContent(bubble);
     }
 
     private void waitForResultQueryContent(Locator bubble) {
-        long maxWaitMs = Math.min(properties.getPlaywright().getResponseWaitMs(), 180_000);
+        long configured = properties.getPlaywright().getResultQueryMaxWaitMs();
+        long maxWaitMs = Math.min(configured, properties.getPlaywright().getResponseWaitMs());
         long deadline = System.currentTimeMillis() + maxWaitMs;
         while (System.currentTimeMillis() < deadline) {
             if (!scrapeResultTables(bubble).isBlank()) {
-                page.waitForTimeout(800);
+                page.waitForTimeout(120);
                 return;
             }
             if (!scrapeVisibleInsightLayer().isBlank()) {
-                page.waitForTimeout(800);
+                page.waitForTimeout(120);
                 return;
             }
-            page.waitForTimeout(400);
+            page.waitForTimeout(150);
         }
-        log.warn("Timed out waiting for result query table content");
+        log.debug("Result query content wait ended after {} ms", maxWaitMs);
     }
 
     private String scrapeResultPayload(Locator bubble) {

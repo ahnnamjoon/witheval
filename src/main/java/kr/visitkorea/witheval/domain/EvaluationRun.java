@@ -40,6 +40,14 @@ public class EvaluationRun {
 
     private Instant finishedAt;
 
+    /** Turn마다 데이터랩 채팅 UI에 👍/👎·피드백 문구를 자동 제출할지 */
+    @Column(nullable = false)
+    private boolean datalabChatFeedbackEnabled = true;
+
+    /** 피드백 대상 선택 대기 중인 턴 (브라우저는 해당 답변 화면에 유지) */
+    @Column(name = "awaiting_feedback_turn_id")
+    private Long awaitingFeedbackTurnId;
+
     public Long getId() {
         return id;
     }
@@ -86,5 +94,21 @@ public class EvaluationRun {
 
     public void setFinishedAt(Instant finishedAt) {
         this.finishedAt = finishedAt;
+    }
+
+    public boolean isDatalabChatFeedbackEnabled() {
+        return datalabChatFeedbackEnabled;
+    }
+
+    public void setDatalabChatFeedbackEnabled(boolean datalabChatFeedbackEnabled) {
+        this.datalabChatFeedbackEnabled = datalabChatFeedbackEnabled;
+    }
+
+    public Long getAwaitingFeedbackTurnId() {
+        return awaitingFeedbackTurnId;
+    }
+
+    public void setAwaitingFeedbackTurnId(Long awaitingFeedbackTurnId) {
+        this.awaitingFeedbackTurnId = awaitingFeedbackTurnId;
     }
 }

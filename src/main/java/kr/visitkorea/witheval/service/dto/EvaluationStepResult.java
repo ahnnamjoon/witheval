@@ -18,4 +18,6 @@ public record EvaluationStepResult(
         String message,
         Integer overallScore,
         Integer referenceSimilarity,
-        Boolean referenceSimilarityPass) {}
+        Boolean referenceSimilarityPass,
+        boolean awaitingFeedbackSelection,
+        Long awaitingFeedbackTurnId) {}

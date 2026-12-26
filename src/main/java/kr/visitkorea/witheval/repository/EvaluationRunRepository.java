@@ -51,4 +51,17 @@ public interface EvaluationRunRepository extends JpaRepository<EvaluationRun, Lo
             @Param("finishedAt") Instant finishedAt,
             @Param("message") String message,
             @Param("terminalStatuses") Collection<RunStatus> terminalStatuses);
+
+    /** 재기동 등으로 끊긴 COLLECTING/JUDGING 상태를 이어 실행 가능한 RUNNING 으로 되돌립니다. */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(
+            """
+            UPDATE EvaluationRun r
+            SET r.status = :running
+            WHERE r.finishedAt IS NULL
+              AND r.status IN :midStepStatuses
+            """)
+    int resetStaleMidStepStatuses(
+            @Param("running") RunStatus running,
+            @Param("midStepStatuses") Collection<RunStatus> midStepStatuses);
 }

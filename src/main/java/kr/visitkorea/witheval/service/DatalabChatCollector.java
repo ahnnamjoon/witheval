@@ -1,7 +1,9 @@
 package kr.visitkorea.witheval.service;
 
 import jakarta.annotation.PreDestroy;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import kr.visitkorea.witheval.config.WithEvalProperties;
 import kr.visitkorea.witheval.service.dto.CollectedAnswer;
 import org.slf4j.Logger;
@@ -37,8 +39,86 @@ public class DatalabChatCollector {
         return session != null && session.isAlive();
     }
 
+    public boolean hasAnyActiveBrowser() {
+        return sessions.values().stream().anyMatch(DatalabPlaywrightSession::isAlive);
+    }
+
+    public Optional<Long> anyActiveRunId() {
+        return sessions.entrySet().stream()
+                .filter(e -> e.getValue() != null && e.getValue().isAlive())
+                .map(java.util.Map.Entry::getKey)
+                .findFirst();
+    }
+
     public CollectedAnswer askForRun(Long runId, String question) {
         return askForRun(runId, question, true);
+    }
+
+    /**
+     * Judge 대기와 병렬로 피드백 「보내기」 버튼 노출을 폴링합니다.
+     *
+     * @return 버튼이 보이면 true, 브라우저 없으면 false
+     */
+    public boolean ensureFeedbackSendButtonReady(Long runId, AtomicBoolean judgingActive) {
+        if (!properties.getAuth().isConfigured()) {
+            return false;
+        }
+        Object lock = runLocks.computeIfAbsent(runId, id -> new Object());
+        synchronized (lock) {
+            DatalabPlaywrightSession session = sessions.get(runId);
+            if (session == null || !session.isAlive()) {
+                return false;
+            }
+            try {
+                return session.ensureFeedbackSendButtonVisible(judgingActive);
+            } catch (Exception ex) {
+                log.debug("Feedback send-button wait for run #{}: {}", runId, ex.getMessage());
+                return false;
+            }
+        }
+    }
+
+    /**
+     * 유사도 미달 시 데이터랩 채팅 UI에 비추천·피드백 텍스트를 제출합니다.
+     *
+     * @return 전송 성공 여부. 브라우저 없음·미설정이면 {@code null}
+     */
+    public Boolean submitNegativeFeedback(Long runId, String feedbackText, boolean sendButtonPrimed) {
+        return submitChatFeedback(
+                runId, DatalabChatFeedbackPolarity.NEGATIVE, feedbackText, sendButtonPrimed);
+    }
+
+    public Boolean submitPositiveFeedback(Long runId, String feedbackText, boolean sendButtonPrimed) {
+        return submitChatFeedback(
+                runId, DatalabChatFeedbackPolarity.POSITIVE, feedbackText, sendButtonPrimed);
+    }
+
+    private Boolean submitChatFeedback(
+            Long runId,
+            DatalabChatFeedbackPolarity polarity,
+            String feedbackText,
+            boolean sendButtonPrimed) {
+        if (!properties.getAuth().isConfigured() || feedbackText == null || feedbackText.isBlank()) {
+            return null;
+        }
+        Object lock = runLocks.computeIfAbsent(runId, id -> new Object());
+        synchronized (lock) {
+            DatalabPlaywrightSession session = sessions.get(runId);
+            if (session == null || !session.isAlive()) {
+                log.debug("Skip chat feedback: no active browser for run #{}", runId);
+                return null;
+            }
+            try {
+                log.info(
+                        "Sending datalab chat {} feedback for run #{}",
+                        polarity == DatalabChatFeedbackPolarity.POSITIVE ? "positive" : "negative",
+                        runId);
+                return session.submitChatFeedback(polarity, feedbackText, sendButtonPrimed);
+            } catch (Exception ex) {
+                log.warn("Chat feedback failed for run #{}: {}", runId, ex.getMessage(), ex);
+                return false;
+            }
+        }
     }
 
     private CollectedAnswer askForRun(Long runId, String question, boolean allowSessionRecreate) {

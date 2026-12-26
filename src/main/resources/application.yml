@@ -42,8 +42,11 @@ witheval:
     password: ${DATALAB_PASSWORD:}
   playwright:
     headless: ${PLAYWRIGHT_HEADLESS:false}
-    slow-mo-ms: ${PLAYWRIGHT_SLOW_MO:100}
+    slow-mo-ms: ${PLAYWRIGHT_SLOW_MO:0}
     pause-after-step-ms: ${PLAYWRIGHT_PAUSE_AFTER_STEP:2500}
+    result-query-max-wait-ms: ${PLAYWRIGHT_RESULT_QUERY_MAX_MS:5000}
+    result-query-click-timeout-ms: ${PLAYWRIGHT_RESULT_QUERY_CLICK_MS:4000}
+    enrich-result-query: ${PLAYWRIGHT_ENRICH_RESULT_QUERY:true}
     timeout-ms: ${PLAYWRIGHT_TIMEOUT_MS:120000}
     response-wait-ms: ${PLAYWRIGHT_RESPONSE_WAIT_MS:600000}
   openai:
@@ -52,6 +55,7 @@ witheval:
     base-url: ${OPENAI_BASE_URL:https://api.openai.com/v1}
   evaluation:
     speed-sla-ms: 15000
+    intent-fulfillment-use-llm: ${EVAL_INTENT_FULFILLMENT_LLM:false}
     dimensions:
       - code: RESPONSE_SPEED
         name: 답변속도

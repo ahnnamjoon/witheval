@@ -7,13 +7,37 @@
     return res.json();
   }
 
+  function promptOpenAiBeforeContinue() {
+    const msg =
+      "OpenAI Judge가 꺼져 있습니다 (OPENAI_API_KEY 미설정).\n\n" +
+      "유사도·품질 평가는 LLM 대신 규칙 기반 폴백만 사용됩니다.\n" +
+      ".env에 OPENAI_API_KEY를 넣고 애플리케이션을 재시작하는 것을 권장합니다.\n" +
+      "(사이드바: 설정 > 연결 / OpenAI API 진단)\n\n" +
+      "지금은 폴백으로 계속하시겠습니까?";
+    const continueFallback = window.confirm(msg);
+    if (continueFallback) {
+      return true;
+    }
+    if (window.confirm("OpenAI 설정 안내 화면으로 이동할까요?")) {
+      window.location.href = "/settings/connection";
+    }
+    return false;
+  }
+
   async function ensureReady(options) {
     const opts = options || {};
+    const promptOpenAi = opts.promptOpenAi !== false;
     try {
       const status = await fetchReadiness();
       if (!status.ready) {
         window.alert(status.message || "지금은 실행할 수 없습니다.");
         return false;
+      }
+      if (promptOpenAi && status.openAiConfigured === false) {
+        const ok = promptOpenAiBeforeContinue();
+        if (!ok) {
+          return false;
+        }
       }
       if (opts.warnIfEvaluationInProgress && status.evaluationInProgress) {
         const proceed = window.confirm(

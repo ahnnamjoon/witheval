@@ -27,15 +27,40 @@
             <div class="progress-bar-fill" id="progress-bar"
                  th:style="${totalCases > 0} ? 'width:' + (${completedCases} * 100 / ${totalCases}) + '%' : 'width:0%'"></div>
         </div>
-        <p class="progress-current" id="current-question"
-           th:text="${allDone} ? '완료된 평가입니다.' : '「질문 실행」 버튼을 누르면 한 건씩 수집·평가 후 다음 질문으로 진행합니다.'"></p>
+        <div class="progress-card-foot"
+             style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;font-size:13px;">
+            <p class="progress-current" id="current-question" style="margin:0;color:var(--muted);"
+               th:text="${allDone} ? '완료된 평가입니다.' : '「질문 실행」 또는 「이어서 실행」으로 한 건씩 수집·평가합니다.'"></p>
+            <label class="checkbox-label" id="chat-feedback-option-label"
+                   style="margin:0;white-space:nowrap;font-size:12px;flex-shrink:0;"
+                   th:title="${feedbackOptionLocked} ? 'Run 시작 후 변경 불가' : '질문마다 답 확인 후 피드백 대상 선택'">
+                <input type="checkbox" id="opt-chat-feedback"
+                       th:checked="${datalabChatFeedbackEnabled}"
+                       th:disabled="${feedbackOptionLocked}"/>
+                피드백 선택
+            </label>
+        </div>
+        <div class="notice-card notice-card--running" id="feedback-decision-panel" hidden style="margin-top:12px;">
+            <strong>피드백 대상 선택</strong>
+            <p class="text-muted" style="font-size:13px;margin:8px 0 0 0;">
+                <a href="#" id="feedback-decision-detail-link" class="btn btn-primary btn-sm" style="margin-top:8px;display:inline-block;">질의응답 상세에서 답변 옆 체크 · 확정</a>
+            </p>
+        </div>
         <p class="pill-warn" id="step-error" hidden></p>
     </div>
 
     <div class="history-toolbar">
         <h2 class="section-heading">진행 이력</h2>
-        <button class="btn btn-sm" type="button" id="btn-compare" disabled
-                title="두 건을 선택한 뒤 비교합니다">답변 비교 (0/2)</button>
+        <div class="history-toolbar__actions">
+            <button class="btn btn-sm" type="button" id="btn-compare" disabled
+                    title="두 건을 선택한 뒤 비교합니다">답변 비교 (0/2)</button>
+            <form th:if="${run != null}" th:action="@{|/evaluation/runs/${run.id}/delete|}" method="post"
+                  class="inline-form witheval-guarded-form"
+                  th:data-confirm="|Run #${run.id} 진행 이력 전체를 삭제할까요?\n\n질의응답·점수가 모두 삭제됩니다. 되돌릴 수 없습니다.|">
+                <button class="btn btn-sm btn-danger btn-history-delete-guard" type="submit"
+                        th:disabled="${backgroundActive or workerActive}">이력 전체 삭제</button>
+            </form>
+        </div>
     </div>
     <p class="page-desc" style="margin:-4px 0 10px;font-size:12px;">지역쌍 검증 등: 이력에서 <strong>2건</strong>을 체크한 뒤 「답변 비교」로 챗봇 답변을 나란히 봅니다.</p>
     </div>
@@ -51,7 +76,8 @@
                 <th>수집</th>
                 <th>평가점수</th>
                 <th>유사도</th>
-                <th></th>
+                <th th:if="${datalabChatFeedbackEnabled}" title="피드백 대상·확정 여부">피드백</th>
+                <th>관리</th>
             </tr>
             </thead>
             <tbody id="history-body">
@@ -81,7 +107,17 @@
                     <span th:if="${item.scores.referenceSimilarity != null and item.scores.referenceSimilarityPass == null}"
                           th:text="${item.scores.referenceSimilarity}"></span>
                 </td>
-                <td><a th:href="@{/evaluation/turns/{id}(id=${item.turn.id})}">상세</a></td>
+                <td th:if="${datalabChatFeedbackEnabled}">
+                    <span th:if="${item.turn.datalabFeedbackTarget == null}">—</span>
+                    <span class="badge ok" th:if="${item.turn.datalabFeedbackTarget == true}">대상</span>
+                    <span class="badge partial" th:if="${item.turn.datalabFeedbackTarget == false}">제외</span>
+                </td>
+                <td class="actions-cell">
+                    <a th:href="@{/evaluation/turns/{id}(id=${item.turn.id}, from='execute')}">상세</a>
+                    <button type="button" class="btn btn-sm btn-danger btn-turn-delete"
+                            th:attr="data-turn-id=${item.turn.id}"
+                            th:disabled="${backgroundActive or workerActive}">삭제</button>
+                </td>
             </tr>
             </tbody>
         </table>
@@ -99,6 +135,12 @@
         <a class="btn" href="#" id="btn-result" th:hidden="${!allDone}"
            th:attr="data-result-href=${run != null} ? @{/evaluation/runs/{id}(id=${run.id})} : null">결과 보기</a>
         <a class="btn" th:href="@{/evaluation/runs(list=true)}">목록</a>
+        <form th:if="${run != null}" th:action="@{|/evaluation/runs/${run.id}/delete|}" method="post"
+              class="inline-form witheval-guarded-form"
+              th:data-confirm="|Run #${run.id} 진행 이력 전체를 삭제할까요?\n\n질의응답·점수가 모두 삭제됩니다. 되돌릴 수 없습니다.|">
+            <button class="btn btn-danger btn-history-delete-guard" type="submit"
+                    th:disabled="${backgroundActive or workerActive}">이력 전체 삭제</button>
+        </form>
     </div>
 
     <div class="modal-backdrop" id="compare-modal" hidden role="dialog" aria-modal="true"
@@ -131,9 +173,19 @@
         const detailBase = /*[[@{/evaluation/turns/}]]*/ '/evaluation/turns/';
         let running = false;
         let paused = false;
+        let cancelInProgress = false;
         let pollTimer = null;
+        let cancelWaitTimer = null;
+        const evaluationListUrl = /*[[@{/evaluation/runs(list=true)}]]*/ '/evaluation/runs?list=true';
         const backgroundActiveOnLoad = [[${backgroundActive}]];
+        const workerActiveOnLoad = [[${workerActive}]];
+        const browserSessionOpenOnLoad = [[${browserSessionOpen}]];
         const runInProgressOnLoad = [[${runInProgress}]];
+        const datalabChatFeedbackEnabledOnLoad = [[${datalabChatFeedbackEnabled}]];
+        const DEFAULT_PROGRESS_HINT = '「질문 실행」 또는 「이어서 실행」으로 한 건씩 수집·평가합니다.';
+        const feedbackDecisionPanel = document.getElementById('feedback-decision-panel');
+        const feedbackDecisionDetailLink = document.getElementById('feedback-decision-detail-link');
+        let awaitingFeedbackTurnId = [[${awaitingFeedbackTurnId}]];
         let completedCaseCount = [[${completedCases}]];
 
         const progressLabel = document.getElementById('progress-label');
@@ -161,6 +213,129 @@
             }
             btnPause.disabled = !active;
             runPhase.textContent = active ? '실행 중' : (paused ? '일시 중지' : '대기');
+        }
+
+        function syncHistoryDeleteControls(locked) {
+            document.querySelectorAll('.btn-turn-delete, .btn-history-delete-guard').forEach((btn) => {
+                btn.disabled = !!locked;
+            });
+        }
+
+        function setAllPageControlsDisabled(disabled) {
+            const root = document.querySelector('.page-viewport-fit');
+            if (!root) {
+                return;
+            }
+            root.querySelectorAll('button, input.compare-pick').forEach((el) => {
+                el.disabled = disabled;
+            });
+            root.querySelectorAll('a.btn').forEach((a) => {
+                if (disabled) {
+                    if (!a.dataset.cancelLockHref) {
+                        a.dataset.cancelLockHref = a.getAttribute('href') || '';
+                    }
+                    a.removeAttribute('href');
+                    a.setAttribute('aria-disabled', 'true');
+                    a.classList.add('btn--locked');
+                } else if (a.dataset.cancelLockHref != null) {
+                    const href = a.dataset.cancelLockHref;
+                    if (href) {
+                        a.setAttribute('href', href);
+                    }
+                    delete a.dataset.cancelLockHref;
+                    a.removeAttribute('aria-disabled');
+                    a.classList.remove('btn--locked');
+                }
+            });
+        }
+
+        function isCancellationSettled(data) {
+            return data.runStatus === 'CANCELLED' && !data.workerActive;
+        }
+
+        function redirectToEvaluationList() {
+            if (runStorageKey) {
+                sessionStorage.removeItem(runStorageKey);
+            }
+            window.location.href = evaluationListUrl;
+        }
+
+        function stopCancelWait() {
+            if (cancelWaitTimer != null) {
+                clearInterval(cancelWaitTimer);
+                cancelWaitTimer = null;
+            }
+        }
+
+        function beginCancelWaitRedirect() {
+            stopCancelWait();
+            const tick = async () => {
+                if (runId == null) {
+                    return;
+                }
+                try {
+                    const res = await fetch('/evaluation/runs/' + runId + '/progress', {
+                        headers: { Accept: 'application/json' },
+                        cache: 'no-store',
+                    });
+                    if (!res.ok) {
+                        return;
+                    }
+                    const data = await res.json();
+                    updateProgress(data.completed, data.total);
+                    renderTurnHistory(data.turns || []);
+                    if (data.message) {
+                        currentQuestion.textContent = data.message;
+                    }
+                    if (isCancellationSettled(data)) {
+                        stopCancelWait();
+                        stopPolling();
+                        cancelInProgress = false;
+                        setEvaluationTerminated(true);
+                        currentQuestion.textContent =
+                            data.message || '실행이 취소되었습니다. 목록으로 이동합니다.';
+                        redirectToEvaluationList();
+                    }
+                } catch (e) {
+                    // ignore transient poll errors while waiting for cancel
+                }
+            };
+            tick();
+            cancelWaitTimer = setInterval(tick, 800);
+        }
+
+        function applyWorkerFlags(data) {
+            if (cancelInProgress) {
+                syncHistoryDeleteControls(true);
+                return !!data.workerActive;
+            }
+            const worker = !!(data.workerActive || (data.backgroundActive || data.browserSessionOpen));
+            if (worker) {
+                running = true;
+                paused = false;
+                setUiState(true);
+                runPhase.textContent = '실행 중';
+            } else if (!data.finished && data.runStatus !== 'CANCELLED') {
+                running = false;
+                setUiState(false);
+                runPhase.textContent = '대기';
+                if (btnStart && data.total > data.completed) {
+                    btnStart.disabled = false;
+                    btnStart.textContent = data.completed > 0 ? '이어서 실행' : '질문 실행';
+                }
+                if (btnResult) {
+                    btnResult.hidden = true;
+                }
+                if (btnCancel) {
+                    btnCancel.disabled = false;
+                }
+            }
+            syncHistoryDeleteControls(worker || data.backgroundActive);
+            if (!worker && !data.finished && !data.awaitingFeedbackSelection && currentQuestion
+                    && data.runStatus !== 'CANCELLED') {
+                currentQuestion.textContent = DEFAULT_PROGRESS_HINT;
+            }
+            return worker;
         }
 
         function setEvaluationTerminated(cancelled) {
@@ -198,13 +373,31 @@
             return String(score);
         }
 
+        function feedbackTargetCell(row) {
+            if (!datalabChatFeedbackEnabledOnLoad) {
+                return '';
+            }
+            if (row.awaitingFeedbackDecision) {
+                return '<td><span class="badge fail">선택 대기</span></td>';
+            }
+            if (row.datalabFeedbackTarget === true) {
+                return '<td><span class="badge ok">대상</span></td>';
+            }
+            if (row.datalabFeedbackTarget === false) {
+                return '<td><span class="badge partial">제외</span></td>';
+            }
+            return '<td>—</td>';
+        }
+
         function rowHtml(row) {
             const okBadge = row.collectionError
                 ? '<span class="badge fail">오류</span>'
                 : '<span class="badge ok">OK</span>';
             const q = row.question || '';
             const shortQ = q.length > 100 ? q.substring(0, 100) + '…' : q;
-            return '<td><input type="checkbox" class="compare-pick" data-turn-id="' + row.turnId
+            const rowClass = row.awaitingFeedbackDecision ? ' class="row-await-feedback"' : '';
+            return '<tr' + rowClass + ' data-turn-id="' + row.turnId + '">'
+                + '<td><input type="checkbox" class="compare-pick" data-turn-id="' + row.turnId
                 + '" aria-label="#' + row.index + ' 비교 선택"></td>'
                 + '<td>' + row.index + '</td>'
                 + '<td class="col-category">' + escapeHtml(row.categoryLabel || '-') + '</td>'
@@ -213,7 +406,10 @@
                 + '<td>' + okBadge + '</td>'
                 + '<td>' + (row.overallScore != null ? row.overallScore : '-') + '</td>'
                 + '<td>' + formatSimilarityCell(row.referenceSimilarity, row.referenceSimilarityPass) + '</td>'
-                + '<td><a href="' + detailBase + row.turnId + '">상세</a></td>';
+                + feedbackTargetCell(row)
+                + '<td class="actions-cell"><a href="' + detailBase + row.turnId + '?from=execute">상세</a> '
+                + '<button type="button" class="btn btn-sm btn-danger btn-turn-delete" data-turn-id="'
+                + row.turnId + '"' + (running ? ' disabled' : '') + '>삭제</button></td></tr>';
         }
 
         function renderTurnHistory(turns) {
@@ -225,10 +421,12 @@
             }
             historyBody.innerHTML = '';
             turns.forEach((row) => {
-                const tr = document.createElement('tr');
-                tr.dataset.turnId = row.turnId;
-                tr.innerHTML = rowHtml(row);
-                historyBody.appendChild(tr);
+                const wrap = document.createElement('tbody');
+                wrap.innerHTML = rowHtml(row);
+                const tr = wrap.querySelector('tr');
+                if (tr) {
+                    historyBody.appendChild(tr);
+                }
             });
             syncCompareCheckboxes();
             const scrollWrap = historyBody.closest('.table-wrap--body-scroll');
@@ -270,22 +468,57 @@
             }
         }
 
+        function showFeedbackDecisionPanel(turnId, message) {
+            awaitingFeedbackTurnId = turnId;
+            if (feedbackDecisionPanel) {
+                feedbackDecisionPanel.hidden = false;
+            }
+            if (feedbackDecisionDetailLink && turnId != null) {
+                feedbackDecisionDetailLink.href = detailBase + turnId + '?from=execute';
+            }
+            if (message && currentQuestion) {
+                currentQuestion.textContent = message;
+            }
+            running = false;
+            setUiState(false);
+            runPhase.textContent = '피드백 선택';
+            startPolling();
+            syncHistoryDeleteControls(false);
+        }
+
+        function hideFeedbackDecisionPanel() {
+            awaitingFeedbackTurnId = null;
+            if (feedbackDecisionPanel) {
+                feedbackDecisionPanel.hidden = true;
+            }
+        }
+
         function applyProgress(data) {
             updateProgress(data.completed, data.total);
             renderTurnHistory(data.turns || []);
-            if (data.message) {
+            if (data.awaitingFeedbackSelection && data.awaitingFeedbackTurnId != null) {
+                showFeedbackDecisionPanel(data.awaitingFeedbackTurnId, data.message);
+            } else {
+                hideFeedbackDecisionPanel();
+            }
+            if (data.message && !data.awaitingFeedbackSelection) {
                 currentQuestion.textContent = data.message;
             }
-            if (data.backgroundActive) {
-                running = true;
-                paused = false;
-                setUiState(true);
-                runPhase.textContent = '실행 중';
-                if (btnStart && data.completed > 0 && data.total > data.completed) {
-                    btnStart.textContent = '이어서 실행';
-                }
+            applyWorkerFlags(data);
+            if (btnStart && data.completed > 0 && data.total > data.completed && !data.finished) {
+                btnStart.textContent = '이어서 실행';
             }
             if (data.runStatus === 'CANCELLED') {
+                if (cancelInProgress) {
+                    if (isCancellationSettled(data)) {
+                        stopCancelWait();
+                        setEvaluationTerminated(true);
+                        currentQuestion.textContent =
+                            data.message || '실행이 취소되었습니다. 목록으로 이동합니다.';
+                        redirectToEvaluationList();
+                    }
+                    return;
+                }
                 setEvaluationTerminated(true);
                 currentQuestion.textContent = data.message || '실행이 취소되었습니다.';
                 return;
@@ -480,11 +713,19 @@
                 if (btnResult) {
                     btnResult.href = '/evaluation/runs/' + runId;
                 }
+                const optFb = document.getElementById('opt-chat-feedback');
+                if (optFb) {
+                    optFb.disabled = true;
+                }
             }
             updateProgress(data.completed, data.total);
             if (data.collectionError) {
                 stepError.textContent = '일부 질문 수집에 오류가 있습니다. 계속 진행합니다.';
                 stepError.hidden = false;
+            }
+            if (data.awaitingFeedbackSelection && data.awaitingFeedbackTurnId != null) {
+                showFeedbackDecisionPanel(data.awaitingFeedbackTurnId, data.message);
+                return;
             }
         }
 
@@ -509,6 +750,10 @@
                 if (runId == null && runTitle) {
                     body.set('title', runTitle);
                 }
+                const optFb = document.getElementById('opt-chat-feedback');
+                if (runId == null && optFb) {
+                    body.set('datalabChatFeedback', optFb.checked ? 'true' : 'false');
+                }
                 const res = await fetch('/evaluation/runs/step', {
                     method: 'POST',
                     body,
@@ -520,6 +765,9 @@
                 }
                 const data = await res.json();
                 applyStepBootstrap(data);
+                if (data.awaitingFeedbackSelection) {
+                    return;
+                }
                 if (data.finished) {
                     setEvaluationTerminated(data.runStatus === 'CANCELLED');
                     currentQuestion.textContent = data.message || '완료';
@@ -551,11 +799,18 @@
         }
 
         btnStart.addEventListener('click', async () => {
-            const startMsg = runId == null
+            const optFb = document.getElementById('opt-chat-feedback');
+            const fbOn = optFb ? optFb.checked : true;
+            let startMsg = runId == null
                 ? '질문 수집·평가를 시작할까요?\n브라우저에서 데이터랩 챗봇에 질문을 보냅니다.'
                 : (completedCaseCount > 0
                     ? '이어서 다음 질문 수집·평가를 진행할까요?'
                     : '질문 수집·평가를 시작할까요?');
+            if (runId == null) {
+                startMsg += fbOn
+                    ? '\n\n피드백: 질문마다 대상 선택 후 제출.'
+                    : '\n\n피드백: 사용 안 함.';
+            }
             if (!window.confirm(startMsg)) {
                 return;
             }
@@ -566,32 +821,48 @@
             await startBackgroundEvaluation();
         });
         if (btnCancel) btnCancel.addEventListener('click', async () => {
-            if (runId == null) {
+            if (runId == null || cancelInProgress) {
                 return;
             }
             if (!window.confirm('Run #' + runId + ' 평가 실행을 취소할까요?\n'
                 + '서버에서 진행을 중단하고, 이미 완료된 질문 이력은 유지됩니다.')) {
                 return;
             }
-            stopPolling();
+            cancelInProgress = true;
             running = false;
             paused = false;
+            stopPolling();
+            setAllPageControlsDisabled(true);
+            syncHistoryDeleteControls(true);
+            runPhase.textContent = '취소 중';
+            currentQuestion.textContent =
+                '실행을 취소하는 중입니다. 작업이 완전히 멈추면 평가 목록으로 이동합니다.';
+            stepError.hidden = true;
+            stepError.textContent = '';
             try {
                 const res = await fetch('/evaluation/runs/' + runId + '/cancel', { method: 'POST' });
                 if (!res.ok) {
                     throw new Error('HTTP ' + res.status);
                 }
                 const data = await res.json();
-                stepError.hidden = true;
-                stepError.textContent = '';
                 applyProgress(data);
-                if (data.runStatus === 'CANCELLED') {
+                if (isCancellationSettled(data)) {
+                    stopCancelWait();
                     setEvaluationTerminated(true);
+                    redirectToEvaluationList();
+                } else {
+                    beginCancelWaitRedirect();
                 }
             } catch (e) {
+                cancelInProgress = false;
+                stopCancelWait();
+                setAllPageControlsDisabled(false);
                 stepError.textContent = '취소 요청 실패: ' + e.message;
                 stepError.hidden = false;
                 setUiState(false);
+                if (runId != null) {
+                    startPolling();
+                }
             }
         });
         btnPause.addEventListener('click', async () => {
@@ -613,11 +884,58 @@
                 '일시 중지되었습니다. 현재 질문 처리가 끝나면 멈춥니다. 「이어서 실행」을 누르면 서버에서 다시 이어갑니다.';
         });
 
-        setUiState(false);
+        async function deleteTurnRow(turnId) {
+            if (runId == null || running) {
+                return;
+            }
+            if (!window.confirm(
+                '이 질문 이력을 삭제할까요?\n\n해당 질문은 「이어서 실행」으로 다시 처리할 수 있습니다.')) {
+                return;
+            }
+            try {
+                const res = await fetch('/evaluation/runs/' + runId + '/turns/' + turnId + '/delete', {
+                    method: 'POST',
+                    headers: { Accept: 'application/json' },
+                });
+                if (!res.ok) {
+                    let msg = '삭제에 실패했습니다. (' + res.status + ')';
+                    if (res.status === 409) {
+                        msg = '평가가 실행 중일 때는 이력을 삭제할 수 없습니다. 일시 중지·취소 후 다시 시도하세요.';
+                    }
+                    window.alert(msg);
+                    return;
+                }
+                const data = await res.json();
+                stepError.hidden = true;
+                applyProgress(data);
+            } catch (e) {
+                window.alert('삭제 요청 실패: ' + e.message);
+            }
+        }
+
+        if (historyBody) {
+            historyBody.addEventListener('click', (event) => {
+                const btn = event.target.closest('.btn-turn-delete');
+                if (!btn || btn.disabled) {
+                    return;
+                }
+                const turnId = btn.dataset.turnId;
+                if (turnId) {
+                    deleteTurnRow(turnId);
+                }
+            });
+        }
+
+        setUiState(workerActiveOnLoad);
+        syncHistoryDeleteControls(backgroundActiveOnLoad || workerActiveOnLoad);
         updateProgress([[${completedCases}]], [[${totalCases}]]);
-        if ([[${allDone}]]) {
+        if (awaitingFeedbackTurnId != null) {
+            showFeedbackDecisionPanel(
+                awaitingFeedbackTurnId,
+                '질의응답 상세에서 답변 옆 「피드백 대상」을 선택해 주세요.');
+        } else if ([[${allDone}]]) {
             btnStart.disabled = true;
-        } else if (runId != null && (backgroundActiveOnLoad || runInProgressOnLoad)) {
+        } else if (runId != null && (workerActiveOnLoad || runInProgressOnLoad)) {
             startPolling();
         }
     </script>

@@ -2,6 +2,8 @@ package kr.visitkorea.witheval.domain;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -42,6 +44,24 @@ public class ChatTurn {
 
     @Column(length = 2000)
     private String collectionError;
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 24)
+    private DatalabChatFeedbackStatus datalabFeedbackStatus;
+
+    /** 데이터랩에 입력·전송한(또는 시도한) 피드백 문구 */
+    @Column(length = 1000)
+    private String datalabFeedbackText;
+
+    /** 스킵·실패 사유, 유사도 등 보조 설명 */
+    @Column(length = 500)
+    private String datalabFeedbackDetail;
+
+    private Instant datalabFeedbackAt;
+
+    /** 이 턴을 데이터랩 피드백 대상으로 할지 (null=미결정·해당 없음) */
+    @Column(name = "datalab_feedback_target")
+    private Boolean datalabFeedbackTarget;
 
     public Long getId() {
         return id;
@@ -105,5 +125,45 @@ public class ChatTurn {
 
     public void setCollectionError(String collectionError) {
         this.collectionError = collectionError;
+    }
+
+    public DatalabChatFeedbackStatus getDatalabFeedbackStatus() {
+        return datalabFeedbackStatus;
+    }
+
+    public void setDatalabFeedbackStatus(DatalabChatFeedbackStatus datalabFeedbackStatus) {
+        this.datalabFeedbackStatus = datalabFeedbackStatus;
+    }
+
+    public String getDatalabFeedbackText() {
+        return datalabFeedbackText;
+    }
+
+    public void setDatalabFeedbackText(String datalabFeedbackText) {
+        this.datalabFeedbackText = datalabFeedbackText;
+    }
+
+    public String getDatalabFeedbackDetail() {
+        return datalabFeedbackDetail;
+    }
+
+    public void setDatalabFeedbackDetail(String datalabFeedbackDetail) {
+        this.datalabFeedbackDetail = datalabFeedbackDetail;
+    }
+
+    public Instant getDatalabFeedbackAt() {
+        return datalabFeedbackAt;
+    }
+
+    public void setDatalabFeedbackAt(Instant datalabFeedbackAt) {
+        this.datalabFeedbackAt = datalabFeedbackAt;
+    }
+
+    public Boolean getDatalabFeedbackTarget() {
+        return datalabFeedbackTarget;
+    }
+
+    public void setDatalabFeedbackTarget(Boolean datalabFeedbackTarget) {
+        this.datalabFeedbackTarget = datalabFeedbackTarget;
     }
 }

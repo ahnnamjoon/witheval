@@ -8,4 +8,5 @@ public record RunListItem(
         int totalTurns,
         TurnScoreSummary scores,
         boolean inProgress,
-        boolean backgroundActive) {}
+        boolean backgroundActive,
+        boolean workerActive) {}

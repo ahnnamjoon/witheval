@@ -93,7 +93,7 @@ public class EvaluationRunBackgroundService {
             while (!pauseRequested.getOrDefault(runId, false)
                     && !cancelRequested.getOrDefault(runId, false)) {
                 EvaluationStepResult result = evaluationService.processNextStep(runId, null, null);
-                if (result.finished()) {
+                if (result.finished() || result.awaitingFeedbackSelection()) {
                     break;
                 }
             }

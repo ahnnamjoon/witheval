@@ -6,11 +6,44 @@
     <title>Turn 상세</title>
 </head>
 <body>
-<section layout:fragment="content">
-    <h1 class="page-title">질의응답 상세</h1>
-    <p class="page-desc">응답 <span th:text="${T(kr.visitkorea.witheval.web.LatencyDisplay).seconds(turn.latencyMs)}"></span> 초
-        <span th:if="${turn.collectionError}" class="pill-warn" th:text="${turn.collectionError}"></span>
-    </p>
+<section layout:fragment="content" class="turn-detail-page">
+    <header class="turn-detail-sticky" aria-label="질의응답 상세 탐색">
+        <div class="turn-detail-sticky__inner">
+            <div class="turn-detail-sticky__back">
+                <a class="btn btn-sm"
+                   th:if="${backFrom == 'execute' and turn.run != null}"
+                   th:href="@{/evaluation/runs/{id}/execute(id=${turn.run.id})}">진행 이력</a>
+                <a class="btn btn-sm"
+                   th:if="${backFrom == 'run' and turn.run != null}"
+                   th:href="@{/evaluation/runs/{id}(id=${turn.run.id})}">Run 상세</a>
+                <a class="btn btn-sm"
+                   th:if="${(backFrom != 'execute' and backFrom != 'run') or turn.run == null}"
+                   th:href="@{/evaluation/turns}">목록</a>
+                <a class="btn btn-sm"
+                   th:if="${(backFrom == 'execute' or backFrom == 'run') and turn.run != null}"
+                   th:href="@{/evaluation/turns}">전체 목록</a>
+            </div>
+            <span class="turn-detail-sticky__sep" th:if="${turnNav.total > 0}" aria-hidden="true"></span>
+            <nav class="turn-detail-sticky__pager" th:if="${turnNav.total > 0}" aria-label="이전·다음 질문">
+                <a class="btn btn-sm" id="turn-nav-prev"
+                   th:if="${turnNav.previousTurnId.isPresent()}"
+                   th:href="@{/evaluation/turns/{id}(id=${turnNav.previousTurnId.get()}, from=${backFrom})}">← 이전</a>
+                <span class="btn btn-sm disabled" th:if="${turnNav.previousTurnId.isEmpty()}">← 이전</span>
+                <span class="turn-nav-position" th:text="|${turnNav.scopeLabel} ${turnNav.position}/${turnNav.total}|"></span>
+                <a class="btn btn-sm" id="turn-nav-next"
+                   th:if="${turnNav.nextTurnId.isPresent()}"
+                   th:href="@{/evaluation/turns/{id}(id=${turnNav.nextTurnId.get()}, from=${backFrom})}">다음 →</a>
+                <span class="btn btn-sm disabled" th:if="${turnNav.nextTurnId.isEmpty()}">다음 →</span>
+            </nav>
+            <div class="turn-detail-sticky__headline">
+                <span class="turn-detail-sticky__title">질의응답 상세</span>
+                <span class="turn-detail-sticky__meta">
+                    응답 <span th:text="${T(kr.visitkorea.witheval.web.LatencyDisplay).seconds(turn.latencyMs)}"></span>초
+                </span>
+                <span class="pill-warn" th:if="${turn.collectionError}" th:text="${turn.collectionError}"></span>
+            </div>
+        </div>
+    </header>
 
     <h2 style="font-size:14px;">질문</h2>
     <div class="card mono" th:text="${turn.question}"></div>
@@ -36,8 +69,58 @@
     <div class="card mono empty"
          th:if="${turn.testCase == null or turn.testCase.referenceAnswer == null}">—</div>
 
-    <h2 style="font-size:14px;margin-top:16px;">답변</h2>
+    <div class="turn-answer-heading" th:classappend="${feedbackDecisionPending} ? ' turn-answer-heading--pending'">
+        <h2 class="turn-answer-heading__title">답변</h2>
+        <div class="turn-answer-heading__eval" th:if="${feedbackSelectionRun}" aria-label="답변 피드백 대상">
+            <label class="checkbox-label turn-answer-feedback-check"
+                   th:if="${feedbackDecisionPending}"
+                   title="체크한 질문만 데이터랩에 답변 피드백(유사도 👍/👎)을 제출합니다">
+                <input type="checkbox" id="turn-feedback-target" checked/>
+                피드백 대상
+            </label>
+            <span class="turn-answer-feedback-check turn-answer-feedback-check--readonly checkbox-label"
+                  th:if="${!feedbackDecisionPending}"
+                  title="피드백 선택 Run에서 확정한 대상 여부">
+                <input type="checkbox" disabled
+                       th:checked="${turn.datalabFeedbackTarget == true}"/>
+                피드백 대상
+            </span>
+            <button type="button" class="btn btn-primary btn-sm" id="turn-feedback-confirm"
+                    th:if="${feedbackDecisionPending}"
+                    th:attr="data-run-id=${turn.run.id},data-turn-id=${turn.id}">확정 후 계속</button>
+        </div>
+    </div>
+    <p class="turn-answer-feedback-hint text-muted" th:if="${feedbackDecisionPending}"
+       style="font-size:12px;margin:6px 0 0 0;">
+        답변을 확인한 뒤 체크 여부를 정하고 「확정 후 계속」을 누르세요. 체크한 질문만 실제 피드백이 실행됩니다.
+    </p>
+    <p class="pill-warn" id="turn-feedback-error" hidden th:if="${feedbackDecisionPending}"
+       style="margin:8px 0 0 0;"></p>
     <div class="card mono" th:text="${turn.answer}"></div>
+
+    <h2 style="font-size:14px;margin-top:16px;">데이터랩 답변 피드백</h2>
+    <div class="notice-card" th:if="${T(kr.visitkorea.witheval.web.DatalabChatFeedbackLabels).hasFeedbackSection(turn)}">
+        <p style="margin:0 0 8px 0;">
+            <span class="badge"
+                  th:classappend="${T(kr.visitkorea.witheval.web.DatalabChatFeedbackLabels).badgeClass(turn.datalabFeedbackStatus)}"
+                  th:text="${T(kr.visitkorea.witheval.web.DatalabChatFeedbackLabels).statusLabel(turn.datalabFeedbackStatus)}"></span>
+            <span th:if="${turn.datalabFeedbackAt != null}"
+                  style="margin-left:8px;font-size:12px;color:var(--muted);"
+                  th:text="${#temporals.format(turn.datalabFeedbackAt, 'yyyy-MM-dd HH:mm:ss')}"></span>
+        </p>
+        <p style="margin:0 0 8px 0;font-size:13px;color:var(--text-muted, #666);"
+           th:if="${turn.datalabFeedbackDetail != null}"
+           th:text="${turn.datalabFeedbackDetail}"></p>
+        <p style="margin:0;font-size:12px;color:var(--text-muted, #666);"
+           th:if="${turn.datalabFeedbackText != null}">전송·시도 문구</p>
+        <div class="card mono" style="margin-top:6px;white-space:pre-wrap;"
+             th:if="${turn.datalabFeedbackText != null}"
+             th:text="${turn.datalabFeedbackText}"></div>
+    </div>
+    <div class="card mono empty"
+         th:if="${!T(kr.visitkorea.witheval.web.DatalabChatFeedbackLabels).hasFeedbackSection(turn)}">
+        이 턴은 피드백 기록이 없습니다. (재평가한 턴부터 자동 기록됩니다.)
+    </div>
 
     <div class="notice-card" style="margin-top:16px;" th:if="${referenceSimilarity != null}">
         <strong>참조 답변 유사도 (LLM)</strong>
@@ -73,6 +156,68 @@
             </tbody>
         </table>
     </div>
+
+    <script th:if="${feedbackDecisionPending}">
+        (function () {
+            const btn = document.getElementById('turn-feedback-confirm');
+            const box = document.getElementById('turn-feedback-target');
+            const err = document.getElementById('turn-feedback-error');
+            if (!btn) return;
+            btn.addEventListener('click', async function () {
+                const runId = btn.dataset.runId;
+                const turnId = btn.dataset.turnId;
+                const target = box && box.checked;
+                btn.disabled = true;
+                if (err) err.hidden = true;
+                try {
+                    const body = new URLSearchParams();
+                    body.set('target', target ? 'true' : 'false');
+                    const res = await fetch(
+                        '/evaluation/runs/' + runId + '/turns/' + turnId + '/feedback-decision',
+                        { method: 'POST', body, headers: { Accept: 'application/json' } });
+                    if (!res.ok) throw new Error('HTTP ' + res.status);
+                    const executeUrl = '/evaluation/runs/' + runId + '/execute';
+                    window.location.href = executeUrl;
+                } catch (e) {
+                    if (err) {
+                        err.textContent = '확정 실패: ' + e.message;
+                        err.hidden = false;
+                    }
+                    btn.disabled = false;
+                }
+            });
+        })();
+    </script>
+
+    <script th:if="${turnNav.total > 0}">
+        (function () {
+            function isTypingTarget(el) {
+                if (!el) return false;
+                var tag = el.tagName;
+                if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+                if (el.isContentEditable) return true;
+                return false;
+            }
+
+            document.addEventListener("keydown", function (e) {
+                if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+                if (isTypingTarget(document.activeElement)) return;
+                if (e.key === "ArrowLeft") {
+                    var prev = document.getElementById("turn-nav-prev");
+                    if (prev) {
+                        e.preventDefault();
+                        prev.click();
+                    }
+                } else if (e.key === "ArrowRight") {
+                    var next = document.getElementById("turn-nav-next");
+                    if (next) {
+                        e.preventDefault();
+                        next.click();
+                    }
+                }
+            });
+        })();
+    </script>
 </section>
 </body>
 </html>

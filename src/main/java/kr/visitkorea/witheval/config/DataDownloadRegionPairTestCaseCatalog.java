@@ -19,7 +19,7 @@ public final class DataDownloadRegionPairTestCaseCatalog {
     public static final String SET_NAME = "데이터 다운로드 지역쌍 평가 100건";
 
     public static final String SET_DESCRIPTION =
-            "v1.1 — 동일 조회기간(연도 넘김)·지표 질문 50쌍(100건), 지역만 상이. 데이터 제공 요청 톤(엑셀·방법 안내 질문 없음)";
+            "v1.5 — 동일 조회기간·지표 질문 50쌍(100건). 데이터 다운로드 요청 톤";
 
     private record PairDef(String regionA, String regionB, String period, String periodText, String metric, int phrasing) {}
 
@@ -72,7 +72,7 @@ public final class DataDownloadRegionPairTestCaseCatalog {
                     String.format("지역쌍검증 pair=%02d 기간=%s 지표=%s", pairNo, pair.period(), pair.metric());
             String questionA = composeQuestion(pair.regionA(), pair);
             String questionB = composeQuestion(pair.regionB(), pair);
-            String[] normalized = normalizePair(questionA, questionB, i);
+            String[] normalized = normalizePair(questionA, questionB);
             validateQuestionLength(normalized[0], globalIndex);
             validateQuestionLength(normalized[1], globalIndex + 1);
             rows.add(
@@ -121,110 +121,102 @@ public final class DataDownloadRegionPairTestCaseCatalog {
                         + region
                         + " 쪽 "
                         + p
-                        + " 이동통신 관광객 수 빅데이터 데이터를 받아줘. 조회 기간은 꼭 이 구간으로 맞춰 주세요.";
+                        + " 이동통신 관광객 수 빅데이터 다운로드 해줘.";
                 case 2 -> ""
                         + region
                         + "에서 "
                         + p
-                        + " 관광객 수 추이 데이터 받고 싶어요. 기간 설정도 위와 동일하게 부탁합니다.";
+                        + " 이동통신 관광객 수 추이 데이터를 받고 싶어요.";
                 default -> ""
                         + region
                         + " 지역 "
                         + p
-                        + " 관광객 수 데이터를 데이터랩에서 받아 주세요. 이동통신 기준·기간 그대로요.";
+                        + " 관광객 수 데이터 다운로드 해줘.";
             };
             case "관광 소비" -> switch (v) {
                 case 1 -> ""
                         + region
                         + " "
                         + p
-                        + " 신용카드 관광지출 통계 데이터 받아줘. 빅데이터 신용카드 메뉴에서 기간 맞춰 주세요.";
+                        + " 신용카드 관광지출 통계 데이터 다운로드 해줘.";
                 case 2 -> ""
                         + region
                         + "에서 "
                         + p
-                        + " 관광 소비액 데이터 받고 싶어요. 조회 구간은 반드시 "
-                        + p
-                        + " 로 해 주세요.";
+                        + " 신용카드 관광 소비액 데이터를 받고 싶어요.";
                 default -> ""
                         + region
                         + " 기준 "
                         + p
-                        + " 신용카드 관광소비 데이터를 제공해 주세요. 지역·기간 조건 그대로 반영해 주세요.";
+                        + " 신용카드 관광소비 데이터 다운로드 해줘.";
             };
             case "외국인 방문건수" -> switch (v) {
                 case 1 -> ""
                         + region
                         + " "
                         + p
-                        + " 외국인 방문건수 데이터를 지역별 관광 현황에서 받아줘. 기간은 동일하게 설정 부탁드려요.";
+                        + " 외국인 방문건수 데이터를 지역별 관광 현황에서 받아 주세요.";
                 case 2 -> ""
                         + region
                         + " 지역 "
                         + p
-                        + " 외국인 방문 통계 데이터 받고 싶어요. 조회기간 변경 없이 위 구간으로 맞춰 주세요.";
+                        + " 외국인 방문건수 데이터를 받고 싶어요.";
                 default -> ""
                         + region
                         + "에서 "
                         + p
-                        + " 외국인 방문건수 데이터를 받아 주세요. 지역별 관광 현황·기간 그대로 부탁합니다.";
+                        + " 외국인 방문건수 데이터 다운로드 해줘.";
             };
             case "내국인 외지 방문건수" -> switch (v) {
                 case 1 -> ""
                         + region
                         + " "
                         + p
-                        + " 내국인 외지 방문건수 데이터 받아줘. 지역별 관광 현황 대시보드 기준·기간 유지요.";
+                        + " 내국인 외지 방문건수 데이터를 지역별 관광 현황에서 받아 주세요.";
                 case 2 -> ""
                         + region
                         + " 쪽 "
                         + p
-                        + " 타지역 방문건수 통계 데이터 받고 싶습니다. 조회 기간은 "
-                        + p
-                        + " 그대로 맞춰 주세요.";
+                        + " 내국인 외지 방문건수 데이터를 받고 싶습니다.";
                 default -> ""
                         + region
                         + "에서 "
                         + p
-                        + " 내국인 외지 방문 데이터를 제공해 주세요. 기간·지역 설정 그대로 부탁합니다.";
+                        + " 내국인 외지 방문 데이터 다운로드 해줘.";
             };
             case "숙박 방문건수" -> switch (v) {
                 case 1 -> ""
                         + region
                         + " "
                         + p
-                        + " 숙박여행객(방문건수) 데이터 받아줘. 지역별 관광 현황에서 기간 "
-                        + p
-                        + " 로요.";
+                        + " 숙박여행객 방문건수 데이터를 지역별 관광 현황에서 받아 주세요.";
                 case 2 -> ""
                         + region
                         + " 지역 "
                         + p
-                        + " 숙박 방문건수 통계 데이터 받고 싶습니다. 조회 구간 바꾸지 말고 위 기간으로요.";
+                        + " 숙박 방문건수 통계 데이터를 받고 싶습니다.";
                 default -> ""
                         + region
                         + "에서 "
                         + p
-                        + " 숙박 관광객 방문건수 데이터를 받아 주세요. 지역·기간 설정 그대로요.";
+                        + " 숙박 관광객 방문건수 데이터 다운로드 해줘.";
             };
             case "검색건수" -> switch (v) {
                 case 1 -> ""
                         + region
                         + " "
                         + p
-                        + " 내비게이션 관광지 검색건수 빅데이터를 받아줘. 기간은 "
-                        + p
-                        + " 동일하게요.";
+                        + " 내비게이션 관광지 검색건수 빅데이터를 받아 주세요.";
                 case 2 -> ""
                         + region
                         + "에서 "
                         + p
-                        + " 지역별 검색건수 통계 데이터 받고 싶어요. 조회기간 그대로 맞춰 주세요.";
+                        + " 내비 관광지 검색건수 데이터를 받고 싶어요.";
                 default -> ""
                         + region
                         + " 기준 "
                         + p
-                        + " 내비 검색 데이터를 받아 주세요. 빅데이터 내비 메뉴·기간 유지 부탁해요.";
+                        + " 내비 검색 데이터 다운로드 해줘.";
             };
             default -> ""
                     + region
@@ -232,7 +224,7 @@ public final class DataDownloadRegionPairTestCaseCatalog {
                     + p
                     + " "
                     + m
-                    + " 관련 데이터를 받아 주세요. 조회 기간은 동일 구간으로 설정해 주세요.";
+                    + " 관련 데이터 다운로드 해줘.";
         };
     }
 
@@ -270,66 +262,67 @@ public final class DataDownloadRegionPairTestCaseCatalog {
         return p[0] + "년 " + month + "월";
     }
 
-    /** 쌍 내 두 질문에 동일 접미사를 붙여 80~100자 및 문장 골격을 맞춥니다. */
-    private static String[] normalizePair(String rawA, String rawB, int pairIndex) {
-        String a = shortenIfNeeded(rawA);
-        String b = shortenIfNeeded(rawB);
-        int minTarget = 80;
-        int shortfall = Math.max(Math.max(0, minTarget - a.length()), Math.max(0, minTarget - b.length()));
-        String suffix = sharedSuffix(shortfall, pairIndex);
-        if (!suffix.isEmpty()) {
-            a = a + suffix;
-            b = b + suffix;
+    /** 쌍 내 두 질문 문장 골격을 맞추고, 데이터랩 채팅 입력 한도(100자)만 적용합니다. */
+    private static String[] normalizePair(String rawA, String rawB) {
+        String a = stripLegacyPadding(rawA.replaceAll("\\s+", " ").trim());
+        String b = stripLegacyPadding(rawB.replaceAll("\\s+", " ").trim());
+        int overflow = Math.max(0, Math.max(a.length(), b.length()) - MAX_QUESTION_CHARS);
+        if (overflow > 0) {
+            a = a.substring(0, a.length() - overflow).trim();
+            b = b.substring(0, b.length() - overflow).trim();
         }
-        a = capAt100(a);
-        b = capAt100(b);
+        a = capAtMax(a);
+        b = capAtMax(b);
         return new String[] {a, b};
     }
 
-    private static String shortenIfNeeded(String q) {
-        q = q.replaceAll("\\s+", " ").trim();
-        if (q.length() > 100) {
-            q = q.replace("조회 기간은 꼭 이 구간으로 맞춰 주세요.", "기간은 이 구간으로 맞춰 주세요.");
-            q = q.replace("조회기간 변경 없이 위 구간으로 맞춰 주세요.", "기간은 위 구간으로 맞춰 주세요.");
-            q = q.replace("동일하게 설정 부탁드려요.", "동일하게 부탁드려요.");
+    private static final int MAX_QUESTION_CHARS = 100;
+
+    /** 예전 80자 패딩·시드에 남아 있을 수 있는 보조 문구 제거 */
+    static String stripLegacyPadding(String question) {
+        if (question == null || question.isBlank()) {
+            return question;
         }
-        return capAt100(q);
+        String q = question;
+        String[] legacy = {
+            " 한국관광 데이터랩 빅데이터에서 통계를 받을게요. 업무 보고·분석에 활용할 예정입니다.",
+            " 한국관광 데이터랩에서 받을게요.",
+            " 관광 빅데이터 데이터 부탁드립니다.",
+            " 데이터 제공 부탁드립니다.",
+            " 조회기간 그대로 부탁합니다.",
+            " 기간 유지 부탁드립니다.",
+            " 지표·기간 조건 그대로요.",
+        };
+        for (String suffix : legacy) {
+            q = q.replace(suffix, "");
+        }
+        q = q.replace("데이터를 데이터랩에서 받아 주세요.", "데이터 다운로드 해줘.");
+        q = q.replace("데이터를 추천해주세요.", "데이터 다운로드 해줘.");
+        q = q.replace("데이터랩에서 받아 주세요.", "다운로드 해줘.");
+        q = q.replace("데이터랩에서 제공해 주세요.", "다운로드 해줘.");
+        q = q.replace("를 추천해주세요.", " 다운로드 해줘.");
+        return q.replaceAll("\\s+", " ").trim();
     }
 
-    private static String capAt100(String q) {
-        if (q.length() <= 100) {
+    private static String capAtMax(String q) {
+        if (q.length() <= MAX_QUESTION_CHARS) {
             return q;
         }
-        q = q.substring(0, 100).trim();
+        q = q.substring(0, MAX_QUESTION_CHARS).trim();
         if (q.endsWith("·") || q.endsWith(",")) {
             q = q.substring(0, q.length() - 1).trim();
         }
         return q;
     }
 
-    private static String sharedSuffix(int shortfall, int pairIndex) {
-        if (shortfall <= 0) {
-            return "";
-        }
-        String[] candidates = {
-            " 조회기간 그대로 부탁합니다.",
-            " 데이터랩에서 받을게요.",
-            " 기간 유지 부탁드립니다.",
-            " 지표·기간 조건 그대로요.",
-        };
-        for (String c : candidates) {
-            if (c.length() >= shortfall) {
-                return c;
-            }
-        }
-        return " (#" + (pairIndex + 1) + ")";
-    }
-
     private static void validateQuestionLength(String question, int index) {
         int len = question.length();
-        if (len < 80 || len > 100) {
+        if (len > MAX_QUESTION_CHARS) {
             throw new IllegalStateException(
-                    "Question #" + (index + 1) + " length " + len + " (expected 80-100): " + question);
+                    "Question #" + (index + 1) + " length " + len + " (max " + MAX_QUESTION_CHARS + "): " + question);
+        }
+        if (question.isBlank()) {
+            throw new IllegalStateException("Question #" + (index + 1) + " is blank");
         }
     }
 }

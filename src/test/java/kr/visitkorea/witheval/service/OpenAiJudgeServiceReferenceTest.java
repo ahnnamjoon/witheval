@@ -48,6 +48,59 @@ class OpenAiJudgeServiceReferenceTest {
     }
 
     @Test
+    void menuGuidanceScoresOnMenuOnlyIgnoringWrongTab() {
+        WithEvalProperties props = new WithEvalProperties();
+        props.getEvaluation()
+                .setDimensions(List.of(dim(OpenAiJudgeService.REFERENCE_SIMILARITY_CODE, "참조 답변 유사도")));
+
+        TestCase tc = menuCase();
+        String answer = "테마별 분석 > 이동통신 탭으로 가시면 됩니다.";
+
+        OpenAiJudgeService service = new OpenAiJudgeService(props, new ObjectMapper());
+        JudgeResult result = service.judge(tc, tc.getQuestion(), answer, 3000L);
+        int score = similarityScore(result);
+        assertTrue(score < 70, "wrong menu should fail even if tab words appear: score=" + score);
+    }
+
+    @Test
+    void menuGuidancePassesWhenMenuMatchesWithoutTabOrCard() {
+        WithEvalProperties props = new WithEvalProperties();
+        props.getEvaluation()
+                .setDimensions(List.of(dim(OpenAiJudgeService.REFERENCE_SIMILARITY_CODE, "참조 답변 유사도")));
+
+        TestCase tc = menuCase();
+        String answer = "GNB에서 빅데이터 메뉴로 들어가 조회하세요.";
+
+        OpenAiJudgeService service = new OpenAiJudgeService(props, new ObjectMapper());
+        JudgeResult result = service.judge(tc, tc.getQuestion(), answer, 3000L);
+        assertTrue(similarityScore(result) >= 70);
+    }
+
+    @Test
+    void generalUsesSemanticOverlapNotMenuPathAlone() {
+        WithEvalProperties props = new WithEvalProperties();
+        props.getEvaluation()
+                .setDimensions(List.of(dim(OpenAiJudgeService.REFERENCE_SIMILARITY_CODE, "참조 답변 유사도")));
+
+        TestCase tc = new TestCase();
+        tc.setCategory(TestCaseCategory.GENERAL);
+        tc.setQuestion("제주 관광 소비 추이 알려줘");
+        tc.setDatalabMenu("빅데이터");
+        tc.setDatalabTab("신용카드");
+        tc.setReferenceAnswer(
+                "제주 관광 소비 추이는 신용카드 빅데이터에서 월별로 확인할 수 있습니다.");
+
+        String menuOnly = "빅데이터 메뉴의 신용카드 탭으로 이동하세요.";
+        String semantic = "제주 관광 소비 추이를 신용카드 데이터에서 월별로 볼 수 있습니다.";
+
+        OpenAiJudgeService service = new OpenAiJudgeService(props, new ObjectMapper());
+        int menuScore = similarityScore(service.judge(tc, tc.getQuestion(), menuOnly, 3000L));
+        int semanticScore = similarityScore(service.judge(tc, tc.getQuestion(), semantic, 3000L));
+        assertTrue(semanticScore > menuScore, "semantic=" + semanticScore + " menuOnly=" + menuScore);
+        assertTrue(semanticScore >= 70);
+    }
+
+    @Test
     void menuGuidanceIgnoresMissingExtraWordingWhenPathMatches() {
         WithEvalProperties props = new WithEvalProperties();
         props.getEvaluation()

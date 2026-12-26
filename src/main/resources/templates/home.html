@@ -6,7 +6,7 @@
     <title>홈</title>
 </head>
 <body>
-<section layout:fragment="content">
+<section layout:fragment="content" class="page-menu-hub">
     <h1 class="page-title">WithEVAL</h1>
     <p class="page-desc">한국관광데이터랩 「AI 검색」 챗봇의 질의·응답을 자동 수집하고, 응답 속도·적정성·개인정보·가드레일 등을 LLM Judge로 평가합니다.</p>
 
@@ -26,7 +26,10 @@
     </div>
 
     <p class="pill-warn" th:if="${!datalabConfigured}">DATALAB_USERNAME / DATALAB_PASSWORD 가 없으면 Playwright 대신 MOCK 응답으로 평가합니다.</p>
-    <p class="pill-warn" th:if="${!openAiConfigured}">OPENAI_API_KEY 가 없으면 Judge는 규칙 기반 폴백으로 동작합니다.</p>
+    <p class="pill-warn" th:if="${!openAiConfigured}">
+        OPENAI_API_KEY가 없습니다. 평가 시작 시 OpenAI 설정을 안내합니다.
+        <a th:href="@{/settings/connection}">연결 설정</a>
+    </p>
 
     <div class="toolbar">
         <a class="btn btn-primary witheval-guarded-link" th:href="@{/evaluation/runs}">평가 실행하기</a>
